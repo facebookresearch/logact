@@ -28,23 +28,23 @@ fn map_write_error(error: ConditionalWriteError, address: u64) -> WriteOnceError
     }
 }
 
-pub(super) enum View<C> {
-    Read(ReadView<C>),
-    Write(WriteView<C>),
+pub(super) enum InstalledView<C> {
+    View(View<C>),
+    OwnedView(OwnedView<C>),
 }
 
-impl<C: FencedConditionalWriteSpace + Clone> View<C> {
-    pub(super) fn as_read_view(&self) -> ReadView<C> {
+impl<C: FencedConditionalWriteSpace + Clone> InstalledView<C> {
+    pub(super) fn as_view(&self) -> View<C> {
         match self {
-            Self::Read(view) => view.clone(),
-            Self::Write(view) => view.as_read_view(),
+            Self::View(view) => view.clone(),
+            Self::OwnedView(view) => view.as_view(),
         }
     }
 
     pub(super) fn version(&self) -> &FenceVersion {
         match self {
-            Self::Read(view) => view.version(),
-            Self::Write(view) => view.version(),
+            Self::View(view) => view.version(),
+            Self::OwnedView(view) => view.version(),
         }
     }
 }
@@ -55,13 +55,13 @@ pub(super) enum ViewOutcome<T> {
 }
 
 #[derive(Clone)]
-pub(super) struct WriteView<C> {
+pub(super) struct OwnedView<C> {
     space_id: Rc<str>,
     backing_cws: Rc<C>,
     fence_version: FenceVersion,
 }
 
-impl<C: FencedConditionalWriteSpace + Clone> WriteView<C> {
+impl<C: FencedConditionalWriteSpace + Clone> OwnedView<C> {
     /// Constructed after successfully installing the writer's fence.
     pub(super) fn new(backing_cws: C, space_id: Rc<str>, fence_version: FenceVersion) -> Self {
         Self {
@@ -71,8 +71,8 @@ impl<C: FencedConditionalWriteSpace + Clone> WriteView<C> {
         }
     }
 
-    pub(super) fn as_read_view(&self) -> ReadView<C> {
-        ReadView::new(
+    pub(super) fn as_view(&self) -> View<C> {
+        View::new(
             self.backing_cws.clone(),
             self.space_id.clone(),
             self.fence_version.clone(),
@@ -107,13 +107,13 @@ impl<C: FencedConditionalWriteSpace + Clone> WriteView<C> {
 
 /// A view identified by an observed or locally installed fence version.
 #[derive(Clone)]
-pub(super) struct ReadView<C> {
+pub(super) struct View<C> {
     space_id: Rc<str>,
     backing_cws: Rc<C>,
     fence_version: FenceVersion,
 }
 
-impl<C: FencedConditionalWriteSpace> ReadView<C> {
+impl<C: FencedConditionalWriteSpace> View<C> {
     pub(super) fn new(backing_cws: Rc<C>, space_id: Rc<str>, fence_version: FenceVersion) -> Self {
         Self {
             backing_cws,

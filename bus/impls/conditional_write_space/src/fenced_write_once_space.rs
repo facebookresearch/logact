@@ -23,10 +23,10 @@ use lru::LruCache;
 
 mod view;
 
-use self::view::ReadView;
+use self::view::InstalledView;
+use self::view::OwnedView;
 use self::view::View;
 use self::view::ViewOutcome;
-use self::view::WriteView;
 
 const MAX_CACHED_SPACES: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
 
@@ -34,7 +34,7 @@ const MAX_CACHED_SPACES: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
 pub const MAX_ATTEMPTS: usize = 3;
 
 /// Each space's mutex serializes view installation and invalidation.
-type ViewSlot<C> = Rc<LocalMutex<Option<View<C>>>>;
+type ViewSlot<C> = Rc<LocalMutex<Option<InstalledView<C>>>>;
 type Views<C> = LruCache<String, ViewSlot<C>>;
 
 /// A write-once space with one view per bus, identified by its fence version.
@@ -95,10 +95,10 @@ fn map_error(error: ConditionalWriteError) -> WriteOnceError {
 
 impl<C: FencedConditionalWriteSpace + Clone> FencedWriteOnceSpace<C> {
     /// Returns `None` if another writer won the race to install a fence.
-    async fn acquire_write_view(&self, space_id: &str) -> WriteOnceResult<Option<WriteView<C>>> {
+    async fn acquire_owned_view(&self, space_id: &str) -> WriteOnceResult<Option<OwnedView<C>>> {
         let view_slot = self.get_or_insert_view_slot(space_id);
         let mut installed = view_slot.lock().await;
-        if let Some(View::Write(view)) = installed.as_ref() {
+        if let Some(InstalledView::OwnedView(view)) = installed.as_ref() {
             return Ok(Some(view.clone()));
         }
         let observed = self
@@ -107,7 +107,7 @@ impl<C: FencedConditionalWriteSpace + Clone> FencedWriteOnceSpace<C> {
             .await
             .map_err(map_error)?;
         let view = self.take_over(space_id, observed).await?;
-        *installed = view.clone().map(View::Write);
+        *installed = view.clone().map(InstalledView::OwnedView);
         Ok(view)
     }
 
@@ -115,20 +115,20 @@ impl<C: FencedConditionalWriteSpace + Clone> FencedWriteOnceSpace<C> {
         &self,
         space_id: &str,
         observed: Option<WriteFence>,
-    ) -> WriteOnceResult<Option<WriteView<C>>> {
+    ) -> WriteOnceResult<Option<OwnedView<C>>> {
         let mut backing_cws = self.backing_cws.as_ref().clone();
         let fence = backing_cws
             .write_fence(space_id, observed.map(|entry| entry.version), Bytes::new())
             .await
             .map_err(map_error)?;
-        Ok(fence.map(|fence| WriteView::new(backing_cws, Rc::from(space_id), fence.version)))
+        Ok(fence.map(|fence| OwnedView::new(backing_cws, Rc::from(space_id), fence.version)))
     }
 
-    async fn get_read_view(&self, space_id: &str) -> WriteOnceResult<Option<ReadView<C>>> {
+    async fn get_view(&self, space_id: &str) -> WriteOnceResult<Option<View<C>>> {
         let view_slot = self.get_or_insert_view_slot(space_id);
         let mut installed = view_slot.lock().await;
         if let Some(view) = installed.as_ref() {
-            return Ok(Some(view.as_read_view()));
+            return Ok(Some(view.as_view()));
         }
 
         let observed = self
@@ -137,19 +137,19 @@ impl<C: FencedConditionalWriteSpace + Clone> FencedWriteOnceSpace<C> {
             .await
             .map_err(map_error)?;
         let view = if let Some(fence) = observed {
-            View::Read(ReadView::new(
+            InstalledView::View(View::new(
                 self.backing_cws.clone(),
                 Rc::from(space_id),
                 fence.version,
             ))
         } else {
-            // This bus has no fence. Acquire a write view to install one.
+            // This bus has no fence. Acquire an owned view to install one.
             let Some(view) = self.take_over(space_id, None).await? else {
                 return Ok(None);
             };
-            View::Write(view)
+            InstalledView::OwnedView(view)
         };
-        let reader = view.as_read_view();
+        let reader = view.as_view();
         *installed = Some(view);
         Ok(Some(reader))
     }
@@ -167,13 +167,13 @@ impl<C: FencedConditionalWriteSpace + Clone> FencedWriteOnceSpace<C> {
         }
     }
 
-    async fn with_read_view<T>(
+    async fn with_view<T>(
         &self,
         space_id: &str,
-        operation: impl AsyncFn(&ReadView<C>) -> WriteOnceResult<ViewOutcome<T>>,
+        operation: impl AsyncFn(&View<C>) -> WriteOnceResult<ViewOutcome<T>>,
     ) -> WriteOnceResult<T> {
         for _ in 0..MAX_ATTEMPTS {
-            let Some(view) = self.get_read_view(space_id).await? else {
+            let Some(view) = self.get_view(space_id).await? else {
                 continue;
             };
             match operation(&view).await? {
@@ -190,7 +190,7 @@ impl<C: FencedConditionalWriteSpace + Clone> FencedWriteOnceSpace<C> {
 impl<C: FencedConditionalWriteSpace + Clone + 'static> WriteOnceSpace for FencedWriteOnceSpace<C> {
     async fn write(&mut self, space_id: &str, address: u64, value: Bytes) -> WriteOnceResult<()> {
         for _ in 0..MAX_ATTEMPTS {
-            let Some(view) = self.acquire_write_view(space_id).await? else {
+            let Some(view) = self.acquire_owned_view(space_id).await? else {
                 continue;
             };
             match view.write(address, value.clone()).await? {
@@ -204,7 +204,7 @@ impl<C: FencedConditionalWriteSpace + Clone + 'static> WriteOnceSpace for Fenced
     }
 
     async fn read(&self, space_id: &str, address: u64) -> WriteOnceResult<Option<Bytes>> {
-        self.with_read_view(space_id, async |view| view.read(address).await)
+        self.with_view(space_id, async |view| view.read(address).await)
             .await
     }
 
@@ -212,7 +212,7 @@ impl<C: FencedConditionalWriteSpace + Clone + 'static> WriteOnceSpace for Fenced
         if window_size == 0 {
             return Err(WriteOnceError::ZeroWindowSize);
         }
-        self.with_read_view(space_id, async |view| view.tail(window_size).await)
+        self.with_view(space_id, async |view| view.tail(window_size).await)
             .await
     }
 }
