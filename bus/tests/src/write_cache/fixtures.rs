@@ -26,7 +26,7 @@ pub trait WriteCacheTestFixture: ConformanceFixture<Impl: WriteCache + Clone + '
     fn backing(&self) -> &Self::Backing;
 }
 
-/// Cache handles sharing tenure storage and one backing fixture.
+/// Cache handles sharing cache instance storage and one backing fixture.
 pub struct MemoryCacheFixture<F> {
     storage: InMemoryWriteCacheStorage,
     backing: F,

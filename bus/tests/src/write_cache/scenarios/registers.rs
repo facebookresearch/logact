@@ -280,7 +280,7 @@ mod defs {
         let b = take_space(fixture, "b").await?;
         let mut cache = fixture.create_impl();
         let (ia, ib) = (cache.create().await?, cache.create().await?);
-        assert_ne!(ia, ib, "every tenure should get a new id");
+        assert_ne!(ia, ib, "every cache instance should get a new id");
         let expected = BTreeMap::from([
             (0, Bytes::new()),
             (u64::MAX, Bytes::from_static(&[0, 255, 1])),
@@ -347,8 +347,8 @@ mod defs {
         }
         Ok(())
     }
-    /// Sealing a tenure persists its pending entries and makes every handle
-    /// refuse its new entries, while other tenures keep accepting entries.
+    /// Sealing a cache instance persists its pending entries and makes every handle
+    /// refuse its new entries, while other instances keep accepting entries.
     #[scenario]
     pub async fn run_cache_seal_refuses_and_completes<F: WriteCacheTestFixture>(
         fixture: &F,
@@ -362,7 +362,7 @@ mod defs {
         assert_eq!(
             persisted(fixture, "sealed", 0).await?,
             Some(Bytes::from("first")),
-            "sealing should persist the tenure's pending entries"
+            "sealing should persist the cache instance's pending entries"
         );
         assert!(
             matches!(
@@ -372,7 +372,7 @@ mod defs {
                     .await,
                 Err(WriteCacheError::Sealed)
             ),
-            "a sealed tenure should refuse new entries"
+            "a sealed cache instance should refuse new entries"
         );
         fixture
             .create_impl()
@@ -415,8 +415,8 @@ mod defs {
         );
         Ok(())
     }
-    /// Entries under a fence that was replaced without sealing their tenure
-    /// cannot be persisted. They stay pending and do not hold up the tenure
+    /// Entries under a fence that was replaced without sealing their cache instance
+    /// cannot be persisted. They stay pending and do not hold up the cache instance
     /// of the fence that replaced it.
     #[scenario]
     pub async fn run_cache_flush_refuses_replaced_fence<F: WriteCacheTestFixture>(

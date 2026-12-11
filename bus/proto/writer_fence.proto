@@ -11,11 +11,11 @@ package writer_fence;
 
 // Persisted as the value of a writer fence.
 message ViewConfig {
-  optional CacheTenure cache = 1;
+  optional CacheInstance cache_instance = 1;
 }
 
-message CacheTenure {
-  string tenure_id = 1;
+message CacheInstance {
+  string id = 1;
   CacheConfig config = 2;
 }
 

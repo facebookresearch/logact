@@ -25,7 +25,7 @@ fn map_error(error: ConditionalWriteError) -> WriteCacheError {
     }
 }
 
-/// Persists one tenure's pending entries into `backing` with `write_fenced`,
+/// Persists one cache instance's pending entries into `backing` with `write_fenced`,
 /// each into its own space under its own fence, concurrently, calling
 /// `reclaim` after each one persists. An entry that
 /// cannot be persisted or reclaimed stays pending without stopping the others,

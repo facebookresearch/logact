@@ -23,10 +23,10 @@ use lru::LruCache;
 
 mod view;
 
-use self::view::InstalledView;
 use self::view::OwnedView;
 use self::view::View;
 use self::view::ViewOutcome;
+use self::view::ViewType;
 
 const MAX_CACHED_SPACES: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
 
@@ -34,7 +34,7 @@ const MAX_CACHED_SPACES: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
 pub const MAX_ATTEMPTS: usize = 3;
 
 /// Each space's mutex serializes view installation and invalidation.
-type ViewSlot<C> = Rc<LocalMutex<Option<InstalledView<C>>>>;
+type ViewSlot<C> = Rc<LocalMutex<Option<ViewType<C>>>>;
 type Views<C> = LruCache<String, ViewSlot<C>>;
 
 /// A write-once space with one view per bus, identified by its fence version.
@@ -98,7 +98,7 @@ impl<C: FencedConditionalWriteSpace + Clone> FencedWriteOnceSpace<C> {
     async fn acquire_owned_view(&self, space_id: &str) -> WriteOnceResult<Option<OwnedView<C>>> {
         let view_slot = self.get_or_insert_view_slot(space_id);
         let mut installed = view_slot.lock().await;
-        if let Some(InstalledView::OwnedView(view)) = installed.as_ref() {
+        if let Some(ViewType::OwnedView(view)) = installed.as_ref() {
             return Ok(Some(view.clone()));
         }
         let observed = self
@@ -107,7 +107,7 @@ impl<C: FencedConditionalWriteSpace + Clone> FencedWriteOnceSpace<C> {
             .await
             .map_err(map_error)?;
         let view = self.take_over(space_id, observed).await?;
-        *installed = view.clone().map(InstalledView::OwnedView);
+        *installed = view.clone().map(ViewType::OwnedView);
         Ok(view)
     }
 
@@ -137,7 +137,7 @@ impl<C: FencedConditionalWriteSpace + Clone> FencedWriteOnceSpace<C> {
             .await
             .map_err(map_error)?;
         let view = if let Some(fence) = observed {
-            InstalledView::View(View::new(
+            ViewType::View(View::new(
                 self.backing_cws.clone(),
                 Rc::from(space_id),
                 fence.version,
@@ -147,7 +147,7 @@ impl<C: FencedConditionalWriteSpace + Clone> FencedWriteOnceSpace<C> {
             let Some(view) = self.take_over(space_id, None).await? else {
                 return Ok(None);
             };
-            InstalledView::OwnedView(view)
+            ViewType::OwnedView(view)
         };
         let reader = view.as_view();
         *installed = Some(view);

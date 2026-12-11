@@ -14,8 +14,8 @@ use thiserror::Error;
 use crate::Environment;
 use crate::FenceVersion;
 
-/// Names one writer's tenure in a write cache. The cache mints it, so a
-/// delayed or repeated `create` only yields an id that no fence names.
+/// Identifies one cache instance. The cache mints the id, so a delayed or
+/// repeated `create` only yields an id that no fence names.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct WriteCacheId(pub String);
 
@@ -35,9 +35,8 @@ pub enum WriteCacheError {
     Unavailable(#[source] anyhow::Error),
     #[error("write cache internal error")]
     Internal(#[source] anyhow::Error),
-    /// The tenure was sealed, so its writer has been replaced. The cache did
-    /// not accept the entry.
-    #[error("write cache tenure sealed")]
+    /// The cache instance was sealed and rejected the entry.
+    #[error("write cache instance sealed")]
     Sealed,
     /// The fence was replaced in backing storage before these entries were
     /// persisted, so they can never be persisted under it.
@@ -45,13 +44,13 @@ pub enum WriteCacheError {
     AlreadyFenced(#[source] anyhow::Error),
     /// The cache has no record of the id: it was deleted, or the cache lost
     /// it along with any entries it held.
-    #[error("write cache tenure not found")]
+    #[error("write cache instance not found")]
     NotFound,
 }
 pub type WriteCacheResult<T> = Result<T, WriteCacheError>;
 
 /// The space and fence version under which an entry will be persisted.
-/// The fence names the tenure's id, so the cache learns the target from
+/// The fence names the cache instance's id, so the cache learns the target from
 /// writes rather than from `create`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FencedSpaceId {
@@ -59,22 +58,22 @@ pub struct FencedSpaceId {
     pub fence_version: FenceVersion,
 }
 
-/// A buffer of acknowledged writes, one per writer's tenure on a space. A
-/// writer creates a tenure, names its id in the fence it stores, and writes
+/// A buffer of acknowledged writes. A writer creates one instance for its
+/// fence on a space, names the id in the fence it stores, and writes
 /// entries under the id with that space and fence as their target. The cache
 /// keeps each entry's target with it, so anyone holding the id, including the
 /// cache itself, can persist the entries. Ids never repeat, so one cache can
 /// serve many spaces and writers.
 ///
-/// The application chooses one value per tenure, space and address, including
-/// retries, names the same fence in every write of a tenure to a space, and
-/// writes only addresses that are empty in backing storage under that fence.
+/// The application chooses one value per cache instance, space and address,
+/// including retries. Every write from an instance to a space names the same
+/// fence, and writes target addresses that are empty in backing under that fence.
 /// Implementations do not enforce these invariants; an entry that breaks the
 /// last is never persisted. Acknowledgment means the buffer
 /// accepted the entry; errors and cancellation may also have accepted it.
 /// Durability depends on the cache's storage.
 pub trait WriteCache {
-    /// Starts an open tenure and returns its new id.
+    /// Creates an open cache instance and returns its new id.
     fn create(&self) -> impl Future<Output = WriteCacheResult<WriteCacheId>>;
 
     /// Buffers `value` at `address` under `id`, to be persisted into
@@ -91,7 +90,7 @@ pub trait WriteCache {
     ) -> impl Future<Output = WriteCacheResult<()>>;
 
     /// Persist every entry of `id` acknowledged before this call into the
-    /// target its write named, in any order. A tenure without entries has
+    /// target its write named, in any order. An empty cache instance has
     /// nothing to persist. Concurrent writes may be included. An entry that
     /// cannot be persisted stays pending and fails the flush without stopping
     /// the others, so until a flush succeeds, persisted addresses can lie
@@ -102,8 +101,8 @@ pub trait WriteCache {
     ///
     /// With `seal`, first refuse entries of `id` from now on with
     /// [`WriteCacheError::Sealed`]; sealing is permanent and repeating it is
-    /// harmless. A writer taking a space over seals the tenure its
-    /// predecessor's fence names before replacing that fence, so the
+    /// harmless. Before replacing the fence, a writer taking over seals the
+    /// cache instance named by the old fence. This ensures the
     /// predecessor cannot acknowledge an entry that the takeover does not
     /// persist. Implementations must make each `write`'s seal check and insert
     /// atomic with respect to sealing: every write under `id` that succeeds,
@@ -112,6 +111,6 @@ pub trait WriteCache {
     fn flush(&self, id: &WriteCacheId, seal: bool) -> impl Future<Output = WriteCacheResult<()>>;
 
     /// Forget `id` and any entries it still holds. Deleting an unknown id
-    /// succeeds. Delete a tenure only once no fence names it.
+    /// succeeds. Delete a cache instance only once no fence names it.
     fn delete(&self, id: &WriteCacheId) -> impl Future<Output = WriteCacheResult<()>>;
 }

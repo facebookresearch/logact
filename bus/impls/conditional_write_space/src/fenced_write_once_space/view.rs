@@ -28,12 +28,12 @@ fn map_write_error(error: ConditionalWriteError, address: u64) -> WriteOnceError
     }
 }
 
-pub(super) enum InstalledView<C> {
+pub(super) enum ViewType<C> {
     View(View<C>),
     OwnedView(OwnedView<C>),
 }
 
-impl<C: FencedConditionalWriteSpace + Clone> InstalledView<C> {
+impl<C: FencedConditionalWriteSpace + Clone> ViewType<C> {
     pub(super) fn as_view(&self) -> View<C> {
         match self {
             Self::View(view) => view.clone(),
