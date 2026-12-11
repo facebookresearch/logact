@@ -71,7 +71,7 @@ where
     fn create_impl(&self) -> Self::Impl {
         let space = self.space_fixture.create_impl();
         let environment = self.space_fixture.get_env();
-        WriteOnceAgentBusV2::new(space, environment, None)
+        WriteOnceAgentBusV2::new(space, environment)
     }
 }
 

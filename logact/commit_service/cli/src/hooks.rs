@@ -413,13 +413,6 @@ mod tests {
         ) -> BusResult<agentbus::CheckTailResponse> {
             panic!("check_tail is not used by commit CLI tests")
         }
-
-        async fn blocking_poll(
-            &self,
-            _request: agentbus::BlockingPollRequest,
-        ) -> BusResult<agentbus::BlockingPollResponse> {
-            panic!("blocking_poll is not used by commit CLI tests")
-        }
     }
 
     fn prepared(prefix: &str) -> DispatchInput {

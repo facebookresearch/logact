@@ -9,7 +9,6 @@ use std::rc::Rc;
 
 use agentbus_api::AgentBus;
 use agentbus_api::AppendRequest;
-use agentbus_api::BlockingPollRequest;
 use agentbus_api::BusId;
 use agentbus_api::CheckTailRequest;
 use agentbus_api::InMemoryLogger;
@@ -91,18 +90,6 @@ fn test_metrics_recorded_on_append_and_poll() {
         })
         .await
         .expect("read_next should succeed");
-
-        bus.blocking_poll(BlockingPollRequest {
-            bus_id: Some(BusId {
-                agent_bus_id: "test-bus".to_string(),
-            }),
-            start_log_position: 0,
-            max_entries: 10,
-            filter: None,
-            timeout_ms: 100,
-        })
-        .await
-        .expect("blocking_poll should succeed");
     });
 
     env.run();
@@ -137,23 +124,8 @@ fn test_metrics_recorded_on_append_and_poll() {
     );
     assert_eq!(metrics.counter("read_next.agent_bus.num_errors"), 0);
 
-    assert_eq!(metrics.counter("blocking_poll.agent_bus.num_calls"), 1);
-    assert_eq!(
-        metrics
-            .histogram("blocking_poll.agent_bus.latency_us")
-            .len(),
-        1
-    );
-    assert_eq!(
-        metrics
-            .histogram("blocking_poll.agent_bus.entries_returned")
-            .len(),
-        1
-    );
-    assert_eq!(metrics.counter("blocking_poll.agent_bus.num_errors"), 0);
-
     let rows = logger.rows();
-    assert_eq!(rows.len(), 5, "one structured row per AgentBus call");
+    assert_eq!(rows.len(), 4, "one structured row per AgentBus call");
 
     let append = &rows[0];
     assert_eq!(append.api_call_name, "append");
@@ -182,16 +154,6 @@ fn test_metrics_recorded_on_append_and_poll() {
     assert_eq!(field(read_next, "end_position"), None);
     assert_eq!(field(read_next, "entries_returned"), Some("1".to_string()));
     assert_eq!(field(read_next, "next_position"), Some("1".to_string()));
-
-    let blocking_poll = &rows[4];
-    assert_eq!(blocking_poll.api_call_name, "blocking_poll");
-    assert_eq!(field(blocking_poll, "position"), Some("0".to_string()));
-    assert_eq!(field(blocking_poll, "start_position"), None);
-    assert_eq!(field(blocking_poll, "timeout_ms"), Some("100".to_string()));
-    assert_eq!(
-        field(blocking_poll, "entries_returned"),
-        Some("1".to_string())
-    );
 }
 
 #[test]

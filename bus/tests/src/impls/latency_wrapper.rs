@@ -11,7 +11,6 @@
 
 use std::future::Future;
 use std::rc::Rc;
-use std::time::Duration;
 
 use agentbus_api::AuthorizationError;
 use agentbus_api::ConditionalWriteError;
@@ -111,15 +110,6 @@ impl<T: AgentBus + 'static> AgentBus for LatencyWrapper<T> {
 
     async fn check_tail(&self, request: CheckTailRequest) -> BusResult<CheckTailResponse> {
         self.call(async move |bus| bus.check_tail(request).await)
-            .await
-            .unwrap_or_else(bus_timeout)
-    }
-
-    async fn blocking_poll(&self, request: BlockingPollRequest) -> BusResult<BlockingPollResponse> {
-        let wait = Duration::from_millis(request.timeout_ms.max(0) as u64);
-        let bus = self.inner.clone();
-        self.env
-            .inject_waiting(wait, async move { bus.blocking_poll(request).await })
             .await
             .unwrap_or_else(bus_timeout)
     }

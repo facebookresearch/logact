@@ -366,25 +366,6 @@ message CheckTailResponse {
   int64 tail_position = 1; // next position to be written (0 for empty bus)
 }
 
-// Blocking poll: wait up to timeout_ms for new entries from start_log_position,
-// then return up to max_entries matching the optional filter.
-// The timeout is a hint -- the server may cap it. The operation is
-// linearizable.
-message BlockingPollRequest {
-  reserved 1;
-  reserved "agent_bus_id";
-  BusId bus_id = 6;
-  int64 start_log_position = 2;
-  int32 max_entries = 3;
-  optional PayloadTypeFilter filter = 4;
-  int32 timeout_ms = 5;
-}
-
-message BlockingPollResponse {
-  repeated BusEntry entries = 1;
-  int64 next_start_position = 2;
-}
-
 // Stored form of `agentbus_lease::LeaseMetadata`. Values without it were
 // written without the lease protocol, and readers never cache them.
 message LeasingMetadata {
@@ -422,7 +403,4 @@ service AgentBusService {
 
   // Returns the tail position (next position to be written)
   rpc CheckTail(CheckTailRequest) returns (CheckTailResponse);
-
-  // Blocking poll: wait for entries, then return a page.
-  rpc BlockingPoll(BlockingPollRequest) returns (BlockingPollResponse);
 }

@@ -65,13 +65,4 @@ pub trait AgentBus {
         &self,
         request: CheckTailRequest,
     ) -> impl std::future::Future<Output = BusResult<CheckTailResponse>>;
-
-    /// Blocking poll: wait up to timeout_ms for new entries from start_log_position,
-    /// then return up to max_entries matching the optional filter.
-    /// Combines blocking_check_tail + looped read_next internally.
-    /// Missing storage entries below the tail return [`AgentBusError::PositionNotFound`].
-    fn blocking_poll(
-        &self,
-        request: BlockingPollRequest,
-    ) -> impl std::future::Future<Output = BusResult<BlockingPollResponse>>;
 }

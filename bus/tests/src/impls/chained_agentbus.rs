@@ -158,27 +158,6 @@ impl AgentBus for ChainedAgentBus {
             }
         }
     }
-
-    async fn blocking_poll(&self, request: BlockingPollRequest) -> BusResult<BlockingPollResponse> {
-        match self.mode {
-            ChainedMode::Correct => {
-                let tail_bus = {
-                    let state = self.state.borrow();
-                    state
-                        .buses
-                        .last()
-                        .expect("Should have at least one bus")
-                        .clone()
-                };
-                tail_bus.blocking_poll(request).await
-            }
-            ChainedMode::BuggyPoll => {
-                let my_bus_idx = self.client_id % 2;
-                let my_bus = self.state.borrow().buses[my_bus_idx].clone();
-                my_bus.blocking_poll(request).await
-            }
-        }
-    }
 }
 
 impl ChainedAgentBus {
@@ -259,22 +238,6 @@ mod tests {
                             "each client should keep reading its own replica"
                         );
                     }
-                    let entries = client
-                        .blocking_poll(BlockingPollRequest {
-                            bus_id: Some(bus_id.clone()),
-                            start_log_position: 0,
-                            max_entries: 1,
-                            filter: None,
-                            timeout_ms: 0,
-                        })
-                        .await
-                        .expect("polling the replica should succeed")
-                        .entries;
-                    assert_eq!(
-                        entries.len(),
-                        expected_tail as usize,
-                        "blocking polls should use the same replica as other calls"
-                    );
                 }
             });
             env.run();

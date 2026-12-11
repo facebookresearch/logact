@@ -196,9 +196,4 @@ impl<E: Environment + 'static> AgentBus for InMemoryAgentBus<E> {
         let tail_position = self.state.borrow().get_tail(bus_id);
         Ok(CheckTailResponse { tail_position })
     }
-
-    async fn blocking_poll(&self, request: BlockingPollRequest) -> BusResult<BlockingPollResponse> {
-        agentbus_api::helpers::blocking_poll_default(self, &*self.environment, &request, None, None)
-            .await
-    }
 }

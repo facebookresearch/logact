@@ -16,7 +16,7 @@ use agentbus_api::RetryFailure;
 use agentbus_api::retry;
 use agentbus_api::traits::*;
 
-/// Retries `poll`, `read_next`, `check_tail` and `blocking_poll` on `Timeout`
+/// Retries `poll`, `read_next`, `check_tail` on `Timeout`
 /// and `Unavailable`.
 ///
 /// `append` is not idempotent, so it is never retried: a failed append may or
@@ -90,17 +90,6 @@ impl<B: AgentBus, E: Environment> AgentBus for RetryingAgentBus<B, E> {
             &*self.environment,
             self.config,
             || self.inner.check_tail(request.clone()),
-            decide,
-        )
-        .await
-        .map_err(RetryFailure::into_last_error)
-    }
-
-    async fn blocking_poll(&self, request: BlockingPollRequest) -> BusResult<BlockingPollResponse> {
-        retry(
-            &*self.environment,
-            self.config,
-            || self.inner.blocking_poll(request.clone()),
             decide,
         )
         .await

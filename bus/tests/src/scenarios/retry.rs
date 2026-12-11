@@ -109,17 +109,6 @@ mod defs {
                 .await?;
             assert_eq!(texts(&read.entries), values);
             assert_eq!(read.next_start_position, ENTRIES);
-            let blocking = bus
-                .blocking_poll(BlockingPollRequest {
-                    bus_id: id.clone(),
-                    start_log_position: 0,
-                    max_entries: ENTRIES as i32,
-                    filter: None,
-                    timeout_ms: 1000,
-                })
-                .await?;
-            assert_eq!(texts(&blocking.entries), values);
-            assert_eq!(blocking.next_start_position, ENTRIES);
         }
         Ok(())
     }

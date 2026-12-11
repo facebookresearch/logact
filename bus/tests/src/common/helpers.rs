@@ -216,7 +216,7 @@ pub async fn read_linearizable_snapshot<T: AgentBus, E: Environment>(
     (entries, tail)
 }
 
-/// Asserts structural invariants on a read_next / blocking_poll response:
+/// Asserts structural invariants on a read_next response:
 /// - entries fit within [start_log_position, next_start_position)
 /// - next_start_position <= end_log_position (when provided, i.e. read_next)
 /// - First entry's position >= start_log_position

@@ -118,8 +118,4 @@ impl<A: AgentBus + 'static, LatencyMs: Distribution<u64> + Clone + 'static> Agen
 
         self.inner.check_tail(request).await
     }
-
-    async fn blocking_poll(&self, request: BlockingPollRequest) -> BusResult<BlockingPollResponse> {
-        self.inner.blocking_poll(request).await
-    }
 }

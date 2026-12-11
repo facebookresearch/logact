@@ -12,8 +12,6 @@ use agentbus_api::AgentBus;
 use agentbus_api::AgentBusError;
 use agentbus_api::AppendRequest;
 use agentbus_api::AppendResponse;
-use agentbus_api::BlockingPollRequest;
-use agentbus_api::BlockingPollResponse;
 use agentbus_api::BusResult;
 use agentbus_api::CheckTailRequest;
 use agentbus_api::CheckTailResponse;
@@ -276,52 +274,6 @@ impl<T: AgentBus, E: Environment> AgentBus for ObservableAgentBus<T, E> {
         let mut row = add_result_status(self.base_row("check_tail", &bus_id, elapsed), &result);
         if let Ok(response) = &result {
             row = row.add_i64_field("tail_position", response.tail_position);
-        }
-        self.logger.log_row(row);
-
-        result
-    }
-
-    async fn blocking_poll(&self, request: BlockingPollRequest) -> BusResult<BlockingPollResponse> {
-        self.metrics
-            .record_counter("blocking_poll.agent_bus.num_calls", 1, NO_TAGS);
-        let bus_id = validate_bus_id(request.bus_id.as_ref())?;
-        let bus_id = bus_id.agent_bus_id.clone();
-        let start_position = request.start_log_position;
-        let max_entries = request.max_entries;
-        let timeout_ms = request.timeout_ms;
-        let start = self.monotonic_time();
-
-        let result = self.inner.blocking_poll(request).await;
-
-        let elapsed = self.elapsed(start);
-        self.metrics.record_histogram(
-            "blocking_poll.agent_bus.latency_us",
-            elapsed.as_micros() as i64,
-            NO_TAGS,
-        );
-
-        if let Ok(ref response) = result {
-            self.metrics.record_histogram(
-                "blocking_poll.agent_bus.entries_returned",
-                response.entries.len() as i64,
-                NO_TAGS,
-            );
-        } else {
-            self.metrics
-                .record_counter("blocking_poll.agent_bus.num_errors", 1, NO_TAGS);
-        }
-
-        let row = self
-            .base_row("blocking_poll", &bus_id, elapsed)
-            .add_i64_field("position", start_position)
-            .add_i64_field("max_entries", max_entries as i64)
-            .add_i64_field("timeout_ms", timeout_ms as i64);
-        let mut row = add_result_status(row, &result);
-        if let Ok(response) = &result {
-            row = row
-                .add_i64_field("entries_returned", response.entries.len() as i64)
-                .add_i64_field("next_position", response.next_start_position);
         }
         self.logger.log_row(row);
 

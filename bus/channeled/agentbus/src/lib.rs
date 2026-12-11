@@ -15,8 +15,6 @@ use std::rc::Rc;
 
 use agent_bus_proto_rust::agent_bus::AppendRequest;
 use agent_bus_proto_rust::agent_bus::AppendResponse;
-use agent_bus_proto_rust::agent_bus::BlockingPollRequest;
-use agent_bus_proto_rust::agent_bus::BlockingPollResponse;
 use agent_bus_proto_rust::agent_bus::BusId;
 use agent_bus_proto_rust::agent_bus::CheckTailRequest;
 use agent_bus_proto_rust::agent_bus::CheckTailResponse;
@@ -38,7 +36,6 @@ enum Op {
     Poll(Call<PollRequest, BusResult<PollResponse>>),
     ReadNext(Call<ReadNextRequest, BusResult<ReadNextResponse>>),
     CheckTail(Call<CheckTailRequest, BusResult<CheckTailResponse>>),
-    BlockingPoll(Call<BlockingPollRequest, BusResult<BlockingPollResponse>>),
 }
 
 impl<T: AgentBus + 'static> ChanneledOp<T> for Op {
@@ -48,7 +45,6 @@ impl<T: AgentBus + 'static> ChanneledOp<T> for Op {
             Self::Poll(call) => call.serve(|request| bus.poll(request)).await,
             Self::ReadNext(call) => call.serve(|request| bus.read_next(request)).await,
             Self::CheckTail(call) => call.serve(|request| bus.check_tail(request)).await,
-            Self::BlockingPoll(call) => call.serve(|request| bus.blocking_poll(request)).await,
         }
     }
 }
@@ -120,17 +116,6 @@ impl AgentBus for ChanneledAgentBus {
                 agent_bus_id(request.bus_id.as_ref()),
                 request,
                 Op::CheckTail,
-            )
-            .await?
-    }
-
-    async fn blocking_poll(&self, request: BlockingPollRequest) -> BusResult<BlockingPollResponse> {
-        self.0
-            .call(
-                "blocking_poll",
-                agent_bus_id(request.bus_id.as_ref()),
-                request,
-                Op::BlockingPoll,
             )
             .await?
     }

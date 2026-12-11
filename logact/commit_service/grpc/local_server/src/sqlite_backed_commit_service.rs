@@ -86,7 +86,6 @@ fn build_sqlite_backed_commit_service(
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))
         .context("failed to restrict LogAct database permissions")?;
     let bus = CoreAgentBusFactory::new(
-        None,
         Box::new(|| Ok(Rc::new(NoopMetrics) as Rc<dyn AgentBusMetrics>)),
         Box::new(|| Ok(Rc::new(NoopLogger) as Rc<dyn AgentbusLogger>)),
     )

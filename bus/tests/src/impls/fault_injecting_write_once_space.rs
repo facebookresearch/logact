@@ -235,8 +235,7 @@ mod tests {
                 inner: InMemoryConditionalWriteSpace::new(env.clone()),
                 conflict_next_write: Rc::new(Cell::new(true)),
             };
-            let bus =
-                WriteOnceAgentBusV2::<_, _>::new(WriteOnceSpaceAdapter::new(space), env, None);
+            let bus = WriteOnceAgentBusV2::<_, _>::new(WriteOnceSpaceAdapter::new(space), env);
             let bus_id = BusId {
                 agent_bus_id: "conflict-after-commit".to_owned(),
             };

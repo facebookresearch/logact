@@ -123,18 +123,6 @@ impl AgentBusServiceTrait for AgentBusHandler {
             .map_err(|error| status_from_agent_bus_error("check_tail", error))?;
         Ok(Response::new(response))
     }
-
-    async fn blocking_poll(
-        &self,
-        request: Request<BlockingPollRequest>,
-    ) -> Result<Response<BlockingPollResponse>, Status> {
-        let response = self
-            .bus
-            .blocking_poll(request.into_inner())
-            .await
-            .map_err(|error| status_from_agent_bus_error("blocking_poll", error))?;
-        Ok(Response::new(response))
-    }
 }
 
 #[cfg(test)]

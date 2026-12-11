@@ -9,8 +9,6 @@
 
 use agent_bus_proto_rust::agent_bus::AppendRequest;
 use agent_bus_proto_rust::agent_bus::AppendResponse;
-use agent_bus_proto_rust::agent_bus::BlockingPollRequest;
-use agent_bus_proto_rust::agent_bus::BlockingPollResponse;
 use agent_bus_proto_rust::agent_bus::CheckTailRequest;
 use agent_bus_proto_rust::agent_bus::CheckTailResponse;
 use agent_bus_proto_rust::agent_bus::PollRequest;
@@ -124,23 +122,6 @@ impl AgentBus for AgentBusClient {
                 "gRPC client check_tail failed"
             );
             agent_bus_error_from_status("check_tail", e)
-        })?;
-
-        Ok(response.into_inner())
-    }
-
-    async fn blocking_poll(&self, request: BlockingPollRequest) -> BusResult<BlockingPollResponse> {
-        let bus_id = validate_bus_id(request.bus_id.as_ref())?;
-        let bus_id = bus_id.agent_bus_id.as_str();
-        let mut client = self.client.clone();
-
-        let response = client.blocking_poll(request.clone()).await.map_err(|e| {
-            warn!(
-                error = ?e,
-                agent_bus_id = bus_id,
-                "gRPC client blocking_poll failed"
-            );
-            agent_bus_error_from_status("blocking_poll", e)
         })?;
 
         Ok(response.into_inner())

@@ -9,20 +9,14 @@
 
 use std::collections::BTreeMap;
 
-use agent_bus_proto_rust::agent_bus::BlockingPollRequest;
-use agent_bus_proto_rust::agent_bus::BlockingPollResponse;
 use agent_bus_proto_rust::agent_bus::BusEntry;
 use agent_bus_proto_rust::agent_bus::BusId;
-use agent_bus_proto_rust::agent_bus::CheckTailRequest;
 use agent_bus_proto_rust::agent_bus::Payload;
 use agent_bus_proto_rust::agent_bus::PayloadTypeFilter;
 use agent_bus_proto_rust::agent_bus::ReadNextRequest;
 use agent_bus_proto_rust::agent_bus::SelectivePollType;
 use agent_bus_proto_rust::agent_bus::payload;
 use serde_json;
-
-use crate::environment::Clock;
-use crate::environment::Environment;
 
 /// Returns the SelectivePollType for a payload, or None if the payload is empty
 /// or junk.
@@ -346,9 +340,6 @@ pub fn parse_entry(entry: &BusEntry) -> ParsedEntry {
     }
 }
 
-const DEFAULT_MAX_BLOCKING_TIMEOUT_MS: i32 = 30_000;
-const DEFAULT_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
-
 /// Drain up to `max_entries` entries from `[start_log_position, end_log_position)`
 /// via a loop of `read_next` calls. Returns `(entries, final_cursor)`.
 pub async fn read_range<B: crate::AgentBus>(
@@ -386,70 +377,6 @@ pub async fn read_range<B: crate::AgentBus>(
         entries.extend(resp.entries);
     }
     Ok((entries, cursor))
-}
-
-/// Default implementation of blocking_poll.
-/// Polls check_tail at `interval` until tail > start_log_position or timeout expires,
-/// then drains [start, tail) via read_next.
-pub async fn blocking_poll_default<B: crate::AgentBus, E: Environment>(
-    bus: &B,
-    env: &E,
-    request: &BlockingPollRequest,
-    interval: Option<std::time::Duration>,
-    max_timeout_ms: Option<i32>,
-) -> crate::BusResult<BlockingPollResponse> {
-    if request.timeout_ms < 0 {
-        return Err(crate::AgentBusError::InvalidArgument(anyhow::anyhow!(
-            "timeout_ms must be >= 0"
-        )));
-    }
-    if request.max_entries <= 0 {
-        return Err(crate::AgentBusError::InvalidArgument(anyhow::anyhow!(
-            "max_entries must be > 0"
-        )));
-    }
-
-    let max = max_timeout_ms.unwrap_or(DEFAULT_MAX_BLOCKING_TIMEOUT_MS);
-    let timeout_ms = request.timeout_ms.min(max);
-    let deadline = env.with_clock(|c| c.monotonic_time())
-        + std::time::Duration::from_millis(timeout_ms as u64);
-
-    // Wait for tail to advance past start_log_position
-    loop {
-        let tail = bus
-            .check_tail(CheckTailRequest {
-                bus_id: request.bus_id.clone(),
-            })
-            .await?
-            .tail_position;
-
-        if tail > request.start_log_position {
-            // New data
-            let resp = bus
-                .read_next(ReadNextRequest {
-                    bus_id: request.bus_id.clone(),
-                    start_log_position: request.start_log_position,
-                    end_log_position: tail,
-                    max_entries: request.max_entries,
-                    filter: request.filter.clone(),
-                })
-                .await?;
-            return Ok(BlockingPollResponse {
-                entries: resp.entries,
-                next_start_position: resp.next_start_position,
-            });
-        }
-
-        let now = env.with_clock(|c| c.monotonic_time());
-        if now >= deadline {
-            return Ok(BlockingPollResponse {
-                entries: vec![],
-                next_start_position: request.start_log_position,
-            });
-        }
-        let interval = interval.unwrap_or(DEFAULT_POLL_INTERVAL);
-        env.sleep(interval.min(deadline - now)).await;
-    }
 }
 
 #[cfg(test)]

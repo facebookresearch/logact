@@ -23,8 +23,6 @@ use std::rc::Rc;
 use agentbus_api::AgentBus;
 use agentbus_api::AppendRequest;
 use agentbus_api::AppendResponse;
-use agentbus_api::BlockingPollRequest;
-use agentbus_api::BlockingPollResponse;
 use agentbus_api::BusResult;
 use agentbus_api::CheckTailRequest;
 use agentbus_api::CheckTailResponse;
@@ -164,14 +162,6 @@ impl<S: CommitSvc, E: Environment> AgentBus for RandomRoutingAgentBus<S, E> {
         self.pick(&bus_id.agent_bus_id)
             .agent_bus()
             .check_tail(request)
-            .await
-    }
-
-    async fn blocking_poll(&self, request: BlockingPollRequest) -> BusResult<BlockingPollResponse> {
-        let bus_id = validate_bus_id(request.bus_id.as_ref())?;
-        self.pick(&bus_id.agent_bus_id)
-            .agent_bus()
-            .blocking_poll(request)
             .await
     }
 }

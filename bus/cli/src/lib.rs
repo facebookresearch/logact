@@ -70,7 +70,6 @@ pub async fn run_agentbus_url(
     env: Rc<RealEnvironment>,
 ) -> Result<()> {
     let factory = CoreAgentBusFactory::new(
-        None,
         Box::new(|| Ok(Rc::new(NoopMetrics) as Rc<dyn AgentBusMetrics>)),
         Box::new(|| Ok(Rc::new(NoopLogger) as Rc<dyn AgentbusLogger>)),
     );

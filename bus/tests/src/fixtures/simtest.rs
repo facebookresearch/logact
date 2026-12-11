@@ -92,7 +92,6 @@ impl<const CACHE_CAPACITY: usize> ConformanceFixture
         WriteOnceAgentBusV2::new_with_cache_capacity(
             space,
             environment,
-            None,
             NonZeroUsize::new(CACHE_CAPACITY).expect("cache capacity must be nonzero"),
         )
     }

@@ -39,7 +39,6 @@ use crate::simple_sequencer::SimpleSequencer;
 const MAX_POLL_ENTRIES: usize = 64;
 // An append gives up after this many failed rewrites of its entry.
 const MAX_REWRITES: usize = 3;
-const DEFAULT_BLOCKING_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
 const SPACE_PREFIX: &str = "bus/";
 const DEFAULT_NEXT_POSITIONS_CACHE_CAPACITY: NonZeroUsize =
     NonZeroUsize::new(100_000).expect("default cache capacity is nonzero");
@@ -75,7 +74,6 @@ struct WriteOnceAgentBusState<W: WriteOnceSpace, E: Environment, Q: Sequencer<E>
     environment: Rc<E>,
     // Evicting a sequencer that is still in use lets a later append claim its positions.
     sequencers: LruCache<String, Rc<Q>>,
-    blocking_poll_interval: std::time::Duration,
     tail_window_size: u64,
 }
 
@@ -110,20 +108,8 @@ impl<W: WriteOnceSpace + Clone + 'static, E: Environment, Q: Sequencer<E>>
     WriteOnceAgentBusV2<W, E, Q>
 {
     /// Create a new WriteOnceAgentBusV2 with the given WriteOnceSpace and Environment.
-    ///
-    /// `blocking_poll_interval` controls how often the backing store is polled
-    /// inside `blocking_poll`. Defaults to 50ms if `None`.
-    pub fn new(
-        space: W,
-        environment: Rc<E>,
-        blocking_poll_interval: Option<std::time::Duration>,
-    ) -> Self {
-        Self::new_with_cache_capacity(
-            space,
-            environment,
-            blocking_poll_interval,
-            DEFAULT_NEXT_POSITIONS_CACHE_CAPACITY,
-        )
+    pub fn new(space: W, environment: Rc<E>) -> Self {
+        Self::new_with_cache_capacity(space, environment, DEFAULT_NEXT_POSITIONS_CACHE_CAPACITY)
     }
 
     /// Construct a bus with a bounded LRU cache of per-bus sequencers.
@@ -131,7 +117,6 @@ impl<W: WriteOnceSpace + Clone + 'static, E: Environment, Q: Sequencer<E>>
     pub fn new_with_cache_capacity(
         space: W,
         environment: Rc<E>,
-        blocking_poll_interval: Option<std::time::Duration>,
         next_positions_capacity: NonZeroUsize,
     ) -> Self {
         Self {
@@ -139,8 +124,6 @@ impl<W: WriteOnceSpace + Clone + 'static, E: Environment, Q: Sequencer<E>>
                 space,
                 environment,
                 sequencers: LruCache::new(next_positions_capacity),
-                blocking_poll_interval: blocking_poll_interval
-                    .unwrap_or(DEFAULT_BLOCKING_POLL_INTERVAL),
                 tail_window_size: Q::TAIL_WINDOW_SIZE,
             })),
         }
@@ -427,19 +410,6 @@ impl<W: WriteOnceSpace + Clone + 'static, E: Environment + 'static, Q: Sequencer
         Ok(CheckTailResponse {
             tail_position: tail_position as i64,
         })
-    }
-
-    async fn blocking_poll(&self, request: BlockingPollRequest) -> BusResult<BlockingPollResponse> {
-        let environment = { self.state.borrow().environment.clone() };
-        let interval = { self.state.borrow().blocking_poll_interval };
-        agentbus_api::helpers::blocking_poll_default(
-            self,
-            &*environment,
-            &request,
-            Some(interval),
-            None,
-        )
-        .await
     }
 }
 
@@ -748,7 +718,6 @@ mod tests {
                 let bus: WriteOnceAgentBusV2<_, _, WindowedSequencer> = WriteOnceAgentBusV2::new(
                     OverlapConflictSpace::default(),
                     Rc::new(RealEnvironment::new()),
-                    None,
                 );
                 let append = || {
                     bus.append(AppendRequest {
@@ -812,7 +781,6 @@ mod tests {
                         failures: Rc::new(Cell::new(MAX_REWRITES + 1)),
                     },
                     Rc::new(RealEnvironment::new()),
-                    None,
                 );
                 let bus_id = || {
                     Some(BusId {

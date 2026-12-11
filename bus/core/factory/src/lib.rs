@@ -7,7 +7,6 @@
 
 use std::path::Path;
 use std::rc::Rc;
-use std::time::Duration;
 
 use agentbus_api::RequestGate;
 use agentbus_api::WriteOnceSpace;
@@ -49,19 +48,13 @@ pub trait ChanneledAgentBusFactory: Sized {
 
 /// Factory for OSS/core AgentBus backends.
 pub struct CoreAgentBusFactory {
-    blocking_poll_interval: Option<Duration>,
     make_metrics: MakeMetrics,
     logger_factory: MakeLogger,
 }
 
 impl CoreAgentBusFactory {
-    pub fn new(
-        blocking_poll_interval: Option<Duration>,
-        make_metrics: MakeMetrics,
-        logger_factory: MakeLogger,
-    ) -> Self {
+    pub fn new(make_metrics: MakeMetrics, logger_factory: MakeLogger) -> Self {
         Self {
-            blocking_poll_interval,
             make_metrics,
             logger_factory,
         }
@@ -76,7 +69,6 @@ impl ChanneledAgentBusFactory for CoreAgentBusFactory {
         gate: G,
     ) -> Result<GatedAgentBus> {
         let Self {
-            blocking_poll_interval,
             make_metrics,
             logger_factory,
         } = self;
@@ -88,12 +80,7 @@ impl ChanneledAgentBusFactory for CoreAgentBusFactory {
                     logger_factory()?,
                     env.clone(),
                 );
-                Ok(build_write_once_bus(
-                    space,
-                    env,
-                    blocking_poll_interval,
-                    gate,
-                ))
+                Ok(build_write_once_bus(space, env, gate))
             }
             ParsedBackend::Http(grpc_url) => {
                 let endpoint = tonic::transport::Channel::from_shared(grpc_url)?;
@@ -115,12 +102,7 @@ impl ChanneledAgentBusFactory for CoreAgentBusFactory {
                     logger_factory()?,
                     env.clone(),
                 );
-                Ok(build_write_once_bus(
-                    space,
-                    env,
-                    blocking_poll_interval,
-                    gate,
-                ))
+                Ok(build_write_once_bus(space, env, gate))
             }
             ParsedBackend::Other(url) => {
                 anyhow::bail!(
@@ -134,21 +116,12 @@ impl ChanneledAgentBusFactory for CoreAgentBusFactory {
 
 /// Builds a write-once bus over `space` behind a `channeled_svc`
 /// `ChanneledAgentBus` that admits each operation through `gate`.
-pub fn build_write_once_bus<S, G>(
-    space: S,
-    env: Rc<RealEnvironment>,
-    blocking_poll_interval: Option<Duration>,
-    gate: G,
-) -> GatedAgentBus
+pub fn build_write_once_bus<S, G>(space: S, env: Rc<RealEnvironment>, gate: G) -> GatedAgentBus
 where
     S: WriteOnceSpace + Clone + 'static,
     G: RequestGate + 'static,
 {
-    let bus = WriteOnceAgentBusV2::<_, _, WindowedSequencer>::new(
-        space,
-        env.clone(),
-        blocking_poll_interval,
-    );
+    let bus = WriteOnceAgentBusV2::<_, _, WindowedSequencer>::new(space, env.clone());
     GatedAgentBus::spawn_on(env, bus, gate)
 }
 
@@ -177,7 +150,6 @@ mod tests {
     fn factory(builds: &Rc<Cell<usize>>) -> CoreAgentBusFactory {
         let (metrics_builds, logger_builds) = (builds.clone(), builds.clone());
         CoreAgentBusFactory::new(
-            None,
             Box::new(move || {
                 metrics_builds.set(metrics_builds.get() + 1);
                 Ok(Rc::new(NoopMetrics) as Rc<dyn AgentBusMetrics>)

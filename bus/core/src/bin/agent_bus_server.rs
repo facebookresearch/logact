@@ -44,7 +44,6 @@ fn main(_fb: FacebookInit) -> Result<()> {
 
     agentbus_core::server_lib::run_server(&args.common, metrics, move |env| {
         let factory = CoreAgentBusFactory::new(
-            None,
             Box::new(|| Ok(Rc::new(NoopMetrics) as Rc<dyn AgentBusMetrics>)),
             Box::new(|| Ok(Rc::new(NoopLogger) as Rc<dyn AgentbusLogger>)),
         );

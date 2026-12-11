@@ -82,19 +82,6 @@ mod defs {
                 .await,
                 Err(AgentBusError::PositionNotFound(_))
             ));
-            for timeout_ms in [0, 1000] {
-                assert!(matches!(
-                    bus.blocking_poll(BlockingPollRequest {
-                        bus_id: id.clone(),
-                        start_log_position: 0,
-                        max_entries: 10,
-                        filter: filter.clone(),
-                        timeout_ms,
-                    })
-                    .await,
-                    Err(AgentBusError::PositionNotFound(_))
-                ));
-            }
         }
         let read = bus
             .read_next(ReadNextRequest {
