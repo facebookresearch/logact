@@ -1,0 +1,28 @@
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+syntax = "proto3";
+
+package writer_fence;
+
+// Persisted as the value of a writer fence.
+message ViewConfig {
+  optional CacheTenure cache = 1;
+}
+
+message CacheTenure {
+  string tenure_id = 1;
+  CacheConfig config = 2;
+}
+
+message CacheConfig {
+  oneof backend {
+    InMemoryCache in_memory = 1;
+  }
+}
+
+message InMemoryCache {}

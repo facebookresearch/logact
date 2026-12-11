@@ -17,3 +17,4 @@ pub use fenced_write_once_space::MAX_ATTEMPTS;
 pub use flagged_write_once_space::FlaggedWriteOnceSpace;
 pub use in_memory_conditional_write_space::InMemoryConditionalWriteSpace;
 pub use write_once_space_adapter::WriteOnceSpaceAdapter;
+pub use writer_fence_proto_rust::writer_fence as storage_proto;

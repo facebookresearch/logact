@@ -14,3 +14,7 @@ pub mod agent_bus {
 pub mod appserver {
     tonic::include_proto!("appserver");
 }
+
+pub mod writer_fence {
+    tonic::include_proto!("writer_fence");
+}

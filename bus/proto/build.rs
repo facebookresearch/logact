@@ -6,7 +6,7 @@
  */
 
 fn main() -> std::io::Result<()> {
-    let protos = ["agent_bus.proto", "appserver.proto"];
+    let protos = ["agent_bus.proto", "appserver.proto", "writer_fence.proto"];
     for p in &protos {
         println!("cargo:rerun-if-changed={}", p);
     }
