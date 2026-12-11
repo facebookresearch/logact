@@ -19,8 +19,6 @@ path = "src/write_cache_tests.rs"
 
 [dependencies]
 agent_bus_proto-rust = { path = "../proto" }
-agentbus-voter-llm = { version = "0.1.0", path = "../voters/llm" }
-agentbus-voter-rule-based = { version = "0.1.0", path = "../voters/rule-based" }
 agentbus_api = { version = "0.1.0", path = "../api" }
 agentbus_conditional_write_space = { version = "0.1.0", path = "../impls/conditional_write_space" }
 agentbus_core = { version = "0.1.0", path = "../core" }

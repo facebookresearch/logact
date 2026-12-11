@@ -5,11 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-//! AgentBus client wrapper that implements the AgentBus trait
-//!
-//! This wrapper allows Decider to work with both:
-//! - Direct AgentBus implementations (for simtests)
-//! - gRPC client connections (for production DeciderService)
+//! gRPC AgentBus client that implements the AgentBus trait.
 
 use agent_bus_proto_rust::agent_bus::AppendRequest;
 use agent_bus_proto_rust::agent_bus::AppendResponse;
@@ -32,28 +28,6 @@ use tracing::warn;
 use crate::agent_bus_error_from_status;
 
 /// Wrapper around a gRPC AgentBusService client that implements the AgentBus trait
-///
-/// This allows Decider to work with remote AgentBus instances via gRPC while
-/// maintaining the same interface as direct AgentBus implementations.
-///
-/// # Example
-/// ```ignore
-/// use agent_bus_client::AgentBusClient;
-/// use agent_bus_decider::Decider;
-/// use std::sync::Arc;
-///
-/// // Create gRPC client
-/// let channel = tonic::transport::Channel::from_static("http://[::1]:9999")
-///     .connect()
-///     .await?;
-/// let client = AgentBusClient::new(channel);
-///
-/// // Wrap in Arc
-/// let client = Arc::new(client);
-///
-/// // Use with Decider
-/// let decider = Decider::new(client, agent_bus_id, factory);
-/// ```
 #[derive(Clone)]
 pub struct AgentBusClient {
     /// The gRPC client that talks to the remote AgentBus service

@@ -11,13 +11,14 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::ops::Bound;
 use std::rc::Rc;
+use std::time::Duration;
 
-use agent_bus_proto_rust::agent_bus::BlockingPollRequest;
-use agent_bus_proto_rust::agent_bus::BlockingPollResponse;
 use agent_bus_proto_rust::agent_bus::BusEntry;
 use agent_bus_proto_rust::agent_bus::BusId;
 use agent_bus_proto_rust::agent_bus::CheckTailRequest;
 use agent_bus_proto_rust::agent_bus::DeciderPolicy;
+use agent_bus_proto_rust::agent_bus::ReadNextRequest;
+use agent_bus_proto_rust::agent_bus::ReadNextResponse;
 use agent_bus_proto_rust::agent_bus::intention;
 use agentbus_api::AgentBus;
 use agentbus_api::AgentBusError;
@@ -134,15 +135,17 @@ impl CounterReplay {
 
 pub struct CommitServiceCounter<S> {
     service: S,
+    environment: Rc<Simulator>,
     agent_id: String,
     replay: RefCell<CounterReplay>,
     max_poll_entries: i32,
 }
 
 impl<S> CommitServiceCounter<S> {
-    pub(crate) fn new(service: S, agent_id: String) -> Self {
+    pub(crate) fn new(service: S, agent_id: String, environment: Rc<Simulator>) -> Self {
         Self {
             service,
+            environment,
             agent_id,
             replay: RefCell::new(CounterReplay::default()),
             max_poll_entries: 1000,
@@ -168,23 +171,43 @@ impl<S: CommitSvc> LinearizableObject for CommitServiceCounter<S> {
 }
 
 impl<S: CommitSvc> CommitServiceCounter<S> {
-    async fn poll(&self) -> BusResult<BlockingPollResponse> {
+    /// Reads the entries up to the current tail, or returns `None` after a
+    /// short sleep when the replay has caught up.
+    async fn poll(&self) -> BusResult<Option<ReadNextResponse>> {
         let cursor = self.replay.borrow().next_log_position;
+        let tail = self
+            .service
+            .agent_bus()
+            .check_tail(CheckTailRequest {
+                bus_id: Some(BusId {
+                    agent_bus_id: self.agent_id.clone(),
+                }),
+            })
+            .await?
+            .tail_position;
+        if tail <= cursor {
+            self.environment.sleep(Duration::from_millis(50)).await;
+            return Ok(None);
+        }
         self.service
             .agent_bus()
-            .blocking_poll(BlockingPollRequest {
+            .read_next(ReadNextRequest {
                 bus_id: Some(BusId {
                     agent_bus_id: self.agent_id.clone(),
                 }),
                 start_log_position: cursor,
                 max_entries: self.max_poll_entries,
                 filter: None,
-                timeout_ms: 1000,
+                end_log_position: tail,
             })
             .await
+            .map(Some)
     }
 
-    fn process_poll(&self, response: BlockingPollResponse) -> Result<()> {
+    fn process_poll(&self, response: Option<ReadNextResponse>) -> Result<()> {
+        let Some(response) = response else {
+            return Ok(());
+        };
         let mut replay = self.replay.borrow_mut();
         let cursor = replay.next_log_position;
         anyhow::ensure!(
@@ -245,7 +268,7 @@ impl<S: CommitSvc> CommitServiceCounter<S> {
             }
             let response = match self.poll().await {
                 Err(AgentBusError::Timeout(_) | AgentBusError::Unavailable(_)) => return Ok(None),
-                result => result.context("counter blocking_poll failed")?,
+                result => result.context("counter poll failed")?,
             };
             self.process_poll(response)?;
         }
@@ -263,7 +286,7 @@ impl<S: CommitSvc> CommitServiceCounter<S> {
             .await?
             .tail_position;
         while self.replay.borrow().next_log_position < tail {
-            let response = self.poll().await.context("counter blocking_poll failed")?;
+            let response = self.poll().await.context("counter poll failed")?;
             self.process_poll(response)?;
         }
         Ok(self.replay.borrow().counter_log())
@@ -329,6 +352,7 @@ where
         let client = Rc::new(CommitServiceCounter::new(
             self.fixture.create_impl(),
             self.agent_id.clone(),
+            self.environment.clone(),
         ));
         self.clients.borrow_mut().push(client.clone());
         client

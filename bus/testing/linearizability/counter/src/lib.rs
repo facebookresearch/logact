@@ -5,7 +5,6 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-pub mod agentbus;
 pub mod commit_service;
 pub mod counter;
 pub mod fixtures;

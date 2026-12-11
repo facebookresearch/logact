@@ -15,7 +15,6 @@ path = "src/sim_tests.rs"
 [dependencies]
 agent_bus_proto-rust = { path = "../../../proto" }
 agentbus_api = { version = "0.1.0", path = "../../../api" }
-agentbus_core = { version = "0.1.0", path = "../../../core" }
 agentbus_simulator = { version = "0.1.0", path = "../../../simulator" }
 agentbus_tests = { version = "0.1.0", path = "../../../tests" }
 anyhow = "1.0.105"

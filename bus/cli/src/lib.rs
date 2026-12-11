@@ -12,6 +12,7 @@
 use std::io::IsTerminal;
 use std::io::stderr;
 use std::rc::Rc;
+use std::time::Duration;
 
 use agent_bus_proto_rust::agent_bus::*;
 use agentbus_api::AgentBus;
@@ -772,28 +773,47 @@ async fn tail_follow(bus: &impl AgentBus, agent_bus_id: &str, tail_n: i16) -> Re
 
     loop {
         let read_fut = stdin.read(&mut buf).fuse();
-        futures::pin_mut!(read_fut);
+        let poll_fut = async move {
+            let tail = bus
+                .check_tail(CheckTailRequest {
+                    bus_id: Some(BusId {
+                        agent_bus_id: agent_bus_id.to_owned(),
+                    }),
+                })
+                .await?
+                .tail_position;
+            if tail <= pos {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                return Ok(agentbus_api::ReadNextResponse {
+                    entries: Vec::new(),
+                    next_start_position: pos,
+                });
+            }
+            bus.read_next(ReadNextRequest {
+                bus_id: Some(BusId {
+                    agent_bus_id: agent_bus_id.to_owned(),
+                }),
+                start_log_position: pos,
+                end_log_position: tail,
+                max_entries: 100,
+                filter: None,
+            })
+            .await
+        }
+        .fuse();
+        futures::pin_mut!(read_fut, poll_fut);
 
         futures::select_biased! {
             _ = read_fut => {
                 println!("\n[Exiting follow mode]");
                 break;
             }
-            result = bus.blocking_poll(BlockingPollRequest {
-                bus_id: Some(BusId {
-                    agent_bus_id: agent_bus_id.to_owned(),
-                }),
-                start_log_position: pos,
-                max_entries: 100,
-                filter: None,
-                timeout_ms: 500,
-            }).fuse() => {
+            result = poll_fut => {
                 match result {
                     Ok(resp) => {
                         for entry in &resp.entries {
                             print_entry(entry);
                         }
-                        // Paranoia: blocking_poll contract already forbids regression.
                         if resp.next_start_position > pos {
                             pos = resp.next_start_position;
                         }

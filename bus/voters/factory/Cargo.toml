@@ -11,4 +11,5 @@ license = "MIT"
 [dependencies]
 agentbus-voter-llm = { version = "0.1.0", path = "../llm" }
 agentbus-voter-rule-based = { version = "0.1.0", path = "../rule-based" }
+agentbus_api = { version = "0.1.0", path = "../../api" }
 agentbus_core = { version = "0.1.0", path = "../../core" }

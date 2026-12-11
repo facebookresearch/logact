@@ -106,26 +106,6 @@ mod defs {
         check_counter_linearizability(fixture, 10, 3).await
     }
 
-    #[scenario_for(
-        counter_suite::fixtures::BuggyPollCounterFixture,
-        suffix = chained_agentbus_buggy_poll,
-        sim_only,
-        seed = 14165384662629589995
-    )]
-    pub async fn run_buggy_poll_is_caught<F>(fixture: &F) -> Result<()>
-    where
-        F: ConformanceFixture<Env = Simulator>,
-        F::Impl: LinearizabilityImplementation,
-        <F::Impl as LinearizabilityImplementation>::Object: LinearizableObject<Spec = CounterSpec>,
-    {
-        let result = check_counter_linearizability(fixture, 3, 8).await;
-        anyhow::ensure!(
-            result.is_err(),
-            "expected the linearizability checker to catch the buggy poll, but the scenario passed"
-        );
-        Ok(())
-    }
-
     async fn check_two_increments<F>(fixture: &F) -> Result<usize>
     where
         F: ConformanceFixture<Env = Simulator>,
@@ -167,8 +147,11 @@ mod defs {
     where
         F: CommitServiceCounterTestFixture,
     {
-        let counter =
-            CommitServiceCounter::new(fixture.inner().create_impl(), "counter".to_owned());
+        let counter = CommitServiceCounter::new(
+            fixture.inner().create_impl(),
+            "counter".to_owned(),
+            fixture.inner().get_env(),
+        );
         counter
             .execute_counter(CounterCommand::new(
                 OperationId {
@@ -241,7 +224,11 @@ mod defs {
         F: CommitServiceCounterTestFixture,
         <F::Inner as ConformanceFixture>::Impl: 'static,
     {
-        let first = CommitServiceCounter::new(fixture.inner().create_impl(), "counter".to_owned());
+        let first = CommitServiceCounter::new(
+            fixture.inner().create_impl(),
+            "counter".to_owned(),
+            fixture.inner().get_env(),
+        );
         for sequence in 0..4 {
             first
                 .execute_counter(CounterCommand::new(
@@ -258,7 +245,11 @@ mod defs {
             .get_env()
             .sleep(Duration::from_secs(31 * 24 * 60 * 60))
             .await;
-        let fresh = CommitServiceCounter::new(fixture.inner().create_impl(), "counter".to_owned());
+        let fresh = CommitServiceCounter::new(
+            fixture.inner().create_impl(),
+            "counter".to_owned(),
+            fixture.inner().get_env(),
+        );
         let error = fresh
             .execute_counter(CounterCommand::new(
                 OperationId {

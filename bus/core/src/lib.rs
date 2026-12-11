@@ -8,12 +8,9 @@
 // Module declarations
 pub mod client;
 pub mod config;
-pub mod decider;
 pub mod mailbox;
 pub mod server_lib;
 pub mod tracing_events;
-pub mod vote_trackers;
-pub mod voter;
 
 pub use agent_bus_proto_rust::agent_bus::agent_bus_service_server::AgentBusService as AgentBusServiceTrait;
 pub use agent_bus_proto_rust::agent_bus::agent_bus_service_server::AgentBusServiceServer;

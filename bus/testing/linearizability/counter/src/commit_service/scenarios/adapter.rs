@@ -77,9 +77,13 @@ mod defs {
                 flip_approval: false,
             },
             "counter-response-delay".to_string(),
+            fixture.get_env(),
         );
-        let mut second =
-            CommitServiceCounter::new(fixture.create_impl(), "counter-response-delay".to_string());
+        let mut second = CommitServiceCounter::new(
+            fixture.create_impl(),
+            "counter-response-delay".to_string(),
+            fixture.get_env(),
+        );
         first.max_poll_entries = 1;
         second.max_poll_entries = 1;
         let first_completed = Rc::new(Cell::new(false));
@@ -149,6 +153,7 @@ mod defs {
                 flip_approval: true,
             },
             "counter-response-disagreement".to_string(),
+            fixture.get_env(),
         );
         let result = client
             .execute_counter(CounterCommand::new(

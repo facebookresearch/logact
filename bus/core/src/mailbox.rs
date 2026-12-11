@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use agent_bus_proto_rust::agent_bus::*;
 use agentbus_api::AgentBus;
+use agentbus_api::Clock;
 use agentbus_api::environment::Environment;
 use thiserror::Error;
 
@@ -67,25 +68,47 @@ impl<T: AgentBus, E: Environment> Mailbox<T, E> {
         &mut self,
         timeout: Option<Duration>,
     ) -> Result<usize, MailboxError> {
-        let timeout_ms = timeout.map(|d| d.as_millis() as i32).unwrap_or(0);
-        let payload_types = vec![SelectivePollType::Mail as i32];
-
+        let timeout = timeout.unwrap_or_default().min(Duration::from_secs(30));
+        let deadline = self.environment.with_clock(|clock| clock.monotonic_time()) + timeout;
+        let bus_id = BusId {
+            agent_bus_id: self.agent_bus_id.clone(),
+        };
+        let tail = loop {
+            let tail = self
+                .agent_bus
+                .check_tail(CheckTailRequest {
+                    bus_id: Some(bus_id.clone()),
+                })
+                .await
+                .map_err(|e| {
+                    MailboxError::FailedAgentBusCall(anyhow::anyhow!("check_tail failed: {:?}", e))
+                })?
+                .tail_position;
+            if tail > self.next_log_position {
+                break tail;
+            }
+            let now = self.environment.with_clock(|clock| clock.monotonic_time());
+            if now >= deadline {
+                return Ok(0);
+            }
+            self.environment
+                .sleep(Duration::from_millis(50).min(deadline - now))
+                .await;
+        };
         let response = self
             .agent_bus
-            .blocking_poll(BlockingPollRequest {
-                bus_id: Some(BusId {
-                    agent_bus_id: self.agent_bus_id.clone(),
-                }),
+            .read_next(ReadNextRequest {
+                bus_id: Some(bus_id),
                 start_log_position: self.next_log_position,
+                end_log_position: tail,
                 max_entries: 64,
                 filter: Some(PayloadTypeFilter {
-                    payload_types: payload_types.clone(),
+                    payload_types: vec![SelectivePollType::Mail as i32],
                 }),
-                timeout_ms,
             })
             .await
             .map_err(|e| {
-                MailboxError::FailedAgentBusCall(anyhow::anyhow!("blocking_poll failed: {:?}", e))
+                MailboxError::FailedAgentBusCall(anyhow::anyhow!("read_next failed: {:?}", e))
             })?;
 
         if !response.entries.is_empty() {
@@ -110,15 +133,13 @@ impl<T: AgentBus, E: Environment> Mailbox<T, E> {
     /// `blocking_timeout` controls how long each call waits. Defaults to 10s if `None`.
     ///
     /// Runs forever. Prefer `run_until_cancelled` in tests so the loop exits
-    /// when the owning `BusRuntime` is dropped and the simulator can go idle.
+    /// when the caller cancels the runtime.
     pub async fn run(&mut self, blocking_timeout: Option<Duration>) {
         self.run_until_cancelled(blocking_timeout, std::future::pending::<()>())
             .await
     }
 
-    /// Like `run`, but exits when `stop` resolves. Used by `spawn_bus_runtime`
-    /// so that dropping the owning `BusRuntime` causes this loop to terminate
-    /// at the next yield point.
+    /// Like `run`, but exits when `stop` resolves.
     pub async fn run_until_cancelled<S>(&mut self, blocking_timeout: Option<Duration>, stop: S)
     where
         S: std::future::Future + Unpin,

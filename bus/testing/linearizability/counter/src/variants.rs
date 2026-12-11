@@ -6,35 +6,6 @@
  */
 
 #[macro_export]
-macro_rules! wrap_agentbus_counter_fixture {
-    ([$fixture:ty, $suffix:ident, sim], ($cb:path)) => {
-        paste::paste! {
-            $cb!([
-                $crate::fixtures::AgentBusCounterFixture<$fixture>,
-                [<agentbus_ $suffix>],
-                sim
-            ]);
-            $cb!([
-                $crate::fixtures::SkipCommitsCounterFixture<$fixture>,
-                [<agentbus_skip_commits_ $suffix>],
-                sim
-            ]);
-            $cb!([
-                $crate::fixtures::RandomPollCounterFixture<$fixture>,
-                [<agentbus_random_poll_ $suffix>],
-                sim
-            ]);
-            $cb!([
-                $crate::fixtures::SmallPollCounterFixture<$fixture>,
-                [<agentbus_small_poll_ $suffix>],
-                sim
-            ]);
-        }
-    };
-    ([$fixture:ty, $suffix:ident, integration], ($cb:path)) => {};
-}
-
-#[macro_export]
 macro_rules! wrap_commit_service_counter_fixture {
     ([$fixture:ty, $suffix:ident, sim], ($cb:path)) => {
         paste::paste! {
@@ -51,7 +22,6 @@ macro_rules! wrap_commit_service_counter_fixture {
 #[macro_export]
 macro_rules! counter_fixtures {
     ($cb:path) => {
-        agentbus_tests::agentbus_fixtures!($crate::wrap_agentbus_counter_fixture, ($cb));
         logact_commit_service_tests::commit_service_fixtures!(
             $crate::wrap_commit_service_counter_fixture,
             ($cb)

@@ -7,8 +7,8 @@
 
 //! Shared construction helpers for configured voters.
 
+use agentbus_api::voter::Voter;
 use agentbus_core::config::InitialVoterConfig;
-use agentbus_core::voter::Voter;
 
 #[derive(Clone)]
 pub struct VoterFactory {
