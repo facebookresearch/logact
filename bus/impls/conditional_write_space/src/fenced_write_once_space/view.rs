@@ -185,6 +185,17 @@ impl<C: FencedConditionalWriteSpace, W: WriteCache> View<C, W> {
         .await
     }
 
+    async fn flush(&self) -> WriteOnceResult<()> {
+        if let Some(cache) = &self.cache_instance {
+            cache
+                .write_cache
+                .flush(&cache.id, false)
+                .await
+                .map_err(map_cache_error)?;
+        }
+        Ok(())
+    }
+
     /// Closes the cache to new entries and persists every accepted write.
     /// Returns false if another writer already replaced the fence.
     pub async fn seal_view(&self) -> WriteOnceResult<bool> {
@@ -213,7 +224,13 @@ impl<C: FencedConditionalWriteSpace, W: WriteCache> View<C, W> {
         &self,
         operation: impl AsyncFnOnce(&C) -> WriteOnceResult<T>,
     ) -> WriteOnceResult<ViewOutcome<T>> {
-        let result = operation(&self.backing_cws).await;
+        let result = match self.flush().await {
+            Ok(()) => operation(&self.backing_cws).await,
+            Err(error) => Err(error),
+        };
+
+        // Takeover may delete this view's cache during a flush. Check the
+        // fence even on an error so a stale view can retry.
         let current = self
             .backing_cws
             .read_fence(&self.space_id)

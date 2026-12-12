@@ -159,6 +159,46 @@ mod defs {
     }
 
     #[scenario]
+    pub async fn run_queries_flush_active_cache<F: WriteCacheTestFixture>(
+        fixture: &F,
+    ) -> Result<()> {
+        for (space, tail) in [("flush on read", false), ("flush on tail", true)] {
+            let mut cache = fixture.create_impl();
+            let cache_instance_id = cache.create().await?;
+            let mut backing = fixture.backing().create_impl();
+            let fence = backing
+                .write_fence(space, None, cache_fence_value(fixture, &cache_instance_id))
+                .await?
+                .context("failed to install the cache's fence")?;
+            let target = FencedSpaceId {
+                space_id: space.to_owned(),
+                fence_version: fence.version.clone(),
+            };
+            let reader = FencedWriteOnceSpace::new(
+                backing.clone(),
+                existing_view_factory(fixture.create_impl(), fixture.cache_config()),
+                fixture.get_env(),
+            );
+            let value = Bytes::from("cache only");
+            cache
+                .write(&cache_instance_id, &target, 0, value.clone())
+                .await?;
+            assert_eq!(persisted(fixture, space, 0).await?, None);
+            if tail {
+                assert_eq!(reader.tail(space, 1).await?, 1);
+            } else {
+                assert_eq!(reader.read(space, 0).await?, Some(value.clone()));
+            }
+            assert_eq!(persisted(fixture, space, 0).await?, Some(value));
+            assert_eq!(backing.read_fence(space).await?, Some(fence));
+            cache
+                .write(&cache_instance_id, &target, 1, Bytes::new())
+                .await?;
+        }
+        Ok(())
+    }
+
+    #[scenario]
     pub async fn run_write_through_drains_predecessor_cache<F: WriteCacheTestFixture>(
         fixture: &F,
     ) -> Result<()> {
@@ -179,6 +219,12 @@ mod defs {
             existing_view_factory(fixture.create_impl(), fixture.cache_config()),
             fixture.get_env(),
         );
+        let reader = FencedWriteOnceSpace::new(
+            backing.clone(),
+            existing_view_factory(fixture.create_impl(), fixture.cache_config()),
+            fixture.get_env(),
+        );
+        assert_eq!(reader.read(space, 0).await?, None);
         let pending = Bytes::from("pending before takeover");
         cache
             .write(&predecessor, &target, 0, pending.clone())
@@ -187,7 +233,7 @@ mod defs {
 
         let write_through = Bytes::from("write through");
         successor.write(space, 1, write_through.clone()).await?;
-        assert_eq!(persisted(fixture, space, 0).await?, Some(pending));
+        assert_eq!(persisted(fixture, space, 0).await?, Some(pending.clone()));
         assert_eq!(persisted(fixture, space, 1).await?, Some(write_through));
         let new = backing
             .read_fence(space)
@@ -199,6 +245,8 @@ mod defs {
             cache.write(&predecessor, &target, 2, Bytes::new()).await,
             Err(WriteCacheError::Sealed | WriteCacheError::NotFound)
         ));
+        cache.delete(&predecessor).await?;
+        assert_eq!(reader.read(space, 0).await?, Some(pending));
         Ok(())
     }
 
@@ -221,6 +269,11 @@ mod defs {
             fixture.get_env(),
         );
 
+        assert!(matches!(
+            successor.read(space, 0).await,
+            Err(WriteOnceError::InternalError(_))
+        ));
+        assert!(successor.tail(space, 1).await.is_err());
         assert!(matches!(
             successor.write(space, 0, Bytes::new()).await,
             Err(WriteOnceError::BackendUnavailable(_))
