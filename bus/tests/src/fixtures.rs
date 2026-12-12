@@ -25,6 +25,9 @@ pub use conformance::SimulatorFixture;
 pub trait AgentBusTestFixture: ConformanceFixture<Impl: agentbus_api::AgentBus + 'static> {}
 impl<F: ConformanceFixture<Impl: agentbus_api::AgentBus + 'static>> AgentBusTestFixture for F {}
 
+pub const TEST_WINDOW_SIZE: std::num::NonZeroU64 =
+    agentbus_writeonce::WindowedSequencer::WINDOW_SIZE;
+
 /// A fixture whose buses look for the tail `tail_window_size` positions back,
 /// so they may take for the tail an unwritten position up to that far below the
 /// highest written one, including one whose entry expired.

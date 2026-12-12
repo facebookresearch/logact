@@ -7,10 +7,10 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::num::NonZeroU64;
 use std::rc::Rc;
 use std::time::Duration;
 
-use agentbus_api::ConditionalWriteError;
 use agentbus_api::ConditionalWriteResult;
 use agentbus_api::ConditionalWriteSpace;
 use agentbus_api::Environment;
@@ -41,6 +41,7 @@ pub struct InMemoryConditionalWriteSpace {
     state: Rc<RefCell<HashMap<String, HashMap<u64, Entry>>>>,
     fences: Rc<RefCell<HashMap<String, Entry>>>,
     ttl: Option<WallClockTtl>,
+    window_size: NonZeroU64,
     random_version: Rc<dyn Fn() -> Version>,
 }
 
@@ -75,11 +76,12 @@ fn is_version_match_and_alive(
 }
 
 impl InMemoryConditionalWriteSpace {
-    pub fn new<E: Environment + 'static>(environment: Rc<E>) -> Self {
+    pub fn new<E: Environment + 'static>(environment: Rc<E>, window_size: NonZeroU64) -> Self {
         Self {
             state: Rc::new(RefCell::new(HashMap::new())),
             fences: Rc::new(RefCell::new(HashMap::new())),
             ttl: None,
+            window_size,
             random_version: Rc::new(move || {
                 let version: u64 = environment.with_rng(|rng| rng.random());
                 Version(Bytes::copy_from_slice(&version.to_be_bytes()))
@@ -88,10 +90,14 @@ impl InMemoryConditionalWriteSpace {
     }
 
     /// Expire each successful write `ttl` after it is stored.
-    pub fn with_ttl<E: Environment + 'static>(environment: Rc<E>, ttl: Duration) -> Self {
+    pub fn with_ttl<E: Environment + 'static>(
+        environment: Rc<E>,
+        ttl: Duration,
+        window_size: NonZeroU64,
+    ) -> Self {
         Self {
             ttl: Some(WallClockTtl::new(environment.clone(), ttl)),
-            ..Self::new(environment)
+            ..Self::new(environment, window_size)
         }
     }
 
@@ -111,10 +117,12 @@ impl InMemoryConditionalWriteSpace {
 }
 
 impl ConditionalWriteSpace for InMemoryConditionalWriteSpace {
-    async fn tail(&self, space_id: &str, window_size: u64) -> ConditionalWriteResult<u64> {
-        if window_size == 0 {
-            return Err(ConditionalWriteError::ZeroWindowSize);
-        }
+    fn window_size(&self) -> NonZeroU64 {
+        self.window_size
+    }
+
+    async fn tail(&self, space_id: &str) -> ConditionalWriteResult<u64> {
+        let window_size = self.window_size.get();
 
         let check = self.check();
         let state = self.state.borrow();

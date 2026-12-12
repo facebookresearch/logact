@@ -41,9 +41,9 @@ pub use write_once_agentbus_v2::WriteOnceAgentBusV2;
 
 fn write_once_error_message(error: &WriteOnceError) -> String {
     match error {
-        WriteOnceError::AddressAlreadyExists(_)
-        | WriteOnceError::AmbiguousWrite(_)
-        | WriteOnceError::ZeroWindowSize => error.to_string(),
+        WriteOnceError::AddressAlreadyExists(_) | WriteOnceError::AmbiguousWrite(_) => {
+            error.to_string()
+        }
         WriteOnceError::Timeout(source)
         | WriteOnceError::BackendUnavailable(source)
         | WriteOnceError::InternalError(source) => format!("{error}: {source:#}"),

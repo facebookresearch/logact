@@ -6,6 +6,7 @@
  */
 
 use std::cell::RefCell;
+use std::num::NonZeroU64;
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 use std::time::Duration;
@@ -170,8 +171,12 @@ impl<W> CachingWriteOnceSpace<W> {
 }
 
 impl<W: WriteOnceSpace> WriteOnceSpace for CachingWriteOnceSpace<W> {
-    async fn tail(&self, space_id: &str, window_size: u64) -> WriteOnceResult<u64> {
-        self.inner.tail(space_id, window_size).await
+    fn window_size(&self) -> NonZeroU64 {
+        self.inner.window_size()
+    }
+
+    async fn tail(&self, space_id: &str) -> WriteOnceResult<u64> {
+        self.inner.tail(space_id).await
     }
 
     async fn write(&mut self, space_id: &str, address: u64, value: Bytes) -> WriteOnceResult<()> {
@@ -221,7 +226,7 @@ mod tests {
     use super::*;
     use crate::InMemoryWriteOnceSpace;
 
-    #[derive(Clone, Default)]
+    #[derive(Clone)]
     struct CountingSpace {
         inner: InMemoryWriteOnceSpace,
         reads: Rc<Cell<usize>>,
@@ -231,10 +236,27 @@ mod tests {
         fail_next_read: Rc<Cell<bool>>,
     }
 
+    impl Default for CountingSpace {
+        fn default() -> Self {
+            Self {
+                inner: InMemoryWriteOnceSpace::new(crate::WindowedSequencer::WINDOW_SIZE),
+                reads: Rc::default(),
+                writes: Rc::default(),
+                tails: Rc::default(),
+                fail_next_write: Rc::default(),
+                fail_next_read: Rc::default(),
+            }
+        }
+    }
+
     impl WriteOnceSpace for CountingSpace {
-        async fn tail(&self, space_id: &str, window_size: u64) -> WriteOnceResult<u64> {
+        fn window_size(&self) -> NonZeroU64 {
+            self.inner.window_size()
+        }
+
+        async fn tail(&self, space_id: &str) -> WriteOnceResult<u64> {
             self.tails.set(self.tails.get() + 1);
-            self.inner.tail(space_id, window_size).await
+            self.inner.tail(space_id).await
         }
 
         async fn write(
@@ -404,16 +426,8 @@ mod tests {
                 "separately constructed wrappers have separate caches"
             );
 
-            assert_eq!(space.tail("a", 8).await.unwrap(), 0);
-            assert!(matches!(
-                space.tail("a", 0).await,
-                Err(WriteOnceError::ZeroWindowSize)
-            ));
-            assert_eq!(
-                backing.tails.get(),
-                2,
-                "tail discovery and errors are delegated"
-            );
+            assert_eq!(space.tail("a").await.unwrap(), 0);
+            assert_eq!(backing.tails.get(), 1, "tail discovery is delegated");
         });
     }
 

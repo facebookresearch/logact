@@ -6,6 +6,7 @@
  */
 
 use std::cell::RefCell;
+use std::num::NonZeroU64;
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 
@@ -102,7 +103,6 @@ impl<C, W, E> FencedWriteOnceSpace<C, W, E> {
 /// and repeating a takeover is harmless.
 fn map_error(error: ConditionalWriteError) -> WriteOnceError {
     match error {
-        ConditionalWriteError::ZeroWindowSize => WriteOnceError::ZeroWindowSize,
         ConditionalWriteError::Timeout(error) => WriteOnceError::Timeout(error),
         ConditionalWriteError::TransactionConflict(error)
         | ConditionalWriteError::BackendUnavailable(error) => {
@@ -269,11 +269,12 @@ where
             .await
     }
 
-    async fn tail(&self, space_id: &str, window_size: u64) -> WriteOnceResult<u64> {
-        if window_size == 0 {
-            return Err(WriteOnceError::ZeroWindowSize);
-        }
-        self.with_view(space_id, async |view| view.tail(window_size).await)
+    fn window_size(&self) -> NonZeroU64 {
+        self.backing_cws.window_size()
+    }
+
+    async fn tail(&self, space_id: &str) -> WriteOnceResult<u64> {
+        self.with_view(space_id, async |view| view.tail().await)
             .await
     }
 }

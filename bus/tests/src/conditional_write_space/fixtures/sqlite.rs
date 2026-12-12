@@ -18,6 +18,8 @@ use conformance::IntegrationFixture;
 use fbinit::FacebookInit;
 use tempfile::TempDir;
 
+use crate::fixtures::TEST_WINDOW_SIZE;
+
 pub struct SqliteConditionalWriteSpaceFixture {
     space: SqliteConditionalWriteSpace,
     env: Rc<RealEnvironment>,
@@ -43,7 +45,7 @@ impl IntegrationFixture for SqliteConditionalWriteSpaceFixture {
         let path = dir.path().join("agentbus.db");
         let db = SqliteDb::open(&path)?;
         Ok(Self {
-            space: SqliteConditionalWriteSpace::new(&db)?,
+            space: SqliteConditionalWriteSpace::new(&db, TEST_WINDOW_SIZE)?,
             env: Rc::new(RealEnvironment::new()),
             _dir: dir,
         })

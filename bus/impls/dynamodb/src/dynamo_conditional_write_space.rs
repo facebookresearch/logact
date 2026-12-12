@@ -5,6 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::num::NonZeroU64;
+
 use agentbus_api::ConditionalWriteError;
 use agentbus_api::ConditionalWriteResult;
 use agentbus_api::ConditionalWriteSpace;
@@ -41,10 +43,15 @@ const FENCE_SORT_KEY: &str = "-1";
 pub struct DynamoConditionalWriteSpace {
     client: aws_sdk_dynamodb::Client,
     table_name: String,
+    window_size: NonZeroU64,
 }
 
 impl DynamoConditionalWriteSpace {
-    pub async fn new(client: aws_sdk_dynamodb::Client, table_name: String) -> Result<Self> {
+    pub async fn new(
+        client: aws_sdk_dynamodb::Client,
+        table_name: String,
+        window_size: NonZeroU64,
+    ) -> Result<Self> {
         let output = client
             .describe_table()
             .table_name(&table_name)
@@ -69,7 +76,11 @@ impl DynamoConditionalWriteSpace {
             ADDRESS_COLUMN,
         );
 
-        Ok(Self { client, table_name })
+        Ok(Self {
+            client,
+            table_name,
+            window_size,
+        })
     }
 }
 
@@ -83,10 +94,12 @@ fn try_version_to_u64(v: &Version) -> Option<u64> {
 }
 
 impl ConditionalWriteSpace for DynamoConditionalWriteSpace {
-    async fn tail(&self, space_id: &str, window_size: u64) -> ConditionalWriteResult<u64> {
-        if window_size == 0 {
-            return Err(ConditionalWriteError::ZeroWindowSize);
-        }
+    fn window_size(&self) -> NonZeroU64 {
+        self.window_size
+    }
+
+    async fn tail(&self, space_id: &str) -> ConditionalWriteResult<u64> {
+        let window_size = self.window_size.get();
 
         let result = self
             .client
@@ -100,7 +113,7 @@ impl ConditionalWriteSpace for DynamoConditionalWriteSpace {
             .projection_expression(ADDRESS_COLUMN)
             .scan_index_forward(false)
             .consistent_read(true)
-            .limit(window_size as i32)
+            .limit(i32::try_from(window_size).unwrap_or(i32::MAX))
             .send()
             .await
             .map_err(|e| {
@@ -441,7 +454,7 @@ mod tests {
         });
         let client = mock_client(&[&rule]);
 
-        DynamoConditionalWriteSpace::new(client, "test-table".to_string())
+        DynamoConditionalWriteSpace::new(client, "test-table".to_string(), NonZeroU64::MIN)
             .await
             .expect("valid schema should succeed");
     }
@@ -465,10 +478,11 @@ mod tests {
         });
         let client = mock_client(&[&rule]);
 
-        let err = DynamoConditionalWriteSpace::new(client, "test-table".to_string())
-            .await
-            .err()
-            .expect("should fail with missing sort key");
+        let err =
+            DynamoConditionalWriteSpace::new(client, "test-table".to_string(), NonZeroU64::MIN)
+                .await
+                .err()
+                .expect("should fail with missing sort key");
         assert!(err.to_string().contains("must have partition key"));
     }
 
@@ -498,7 +512,9 @@ mod tests {
         });
         let client = mock_client(&[&rule]);
 
-        let result = DynamoConditionalWriteSpace::new(client, "test-table".to_string()).await;
+        let result =
+            DynamoConditionalWriteSpace::new(client, "test-table".to_string(), NonZeroU64::MIN)
+                .await;
         assert!(result.is_err(), "should fail with wrong partition key name");
     }
 
@@ -513,10 +529,11 @@ mod tests {
         });
         let client = mock_client(&[&rule]);
 
-        let err = DynamoConditionalWriteSpace::new(client, "test-table".to_string())
-            .await
-            .err()
-            .expect("should fail with nonexistent table");
+        let err =
+            DynamoConditionalWriteSpace::new(client, "test-table".to_string(), NonZeroU64::MIN)
+                .await
+                .err()
+                .expect("should fail with nonexistent table");
         assert!(err.to_string().contains("failed to describe table"));
     }
 

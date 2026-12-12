@@ -158,11 +158,9 @@ mod defs {
                 Ok(()) => holds_value,
                 Err(WriteOnceError::AddressAlreadyExists(_)) => stored.is_some() && !holds_value,
                 Err(WriteOnceError::AmbiguousWrite(_) | WriteOnceError::Timeout(_)) => true,
-                Err(
-                    WriteOnceError::BackendUnavailable(_)
-                    | WriteOnceError::InternalError(_)
-                    | WriteOnceError::ZeroWindowSize,
-                ) => !holds_value,
+                Err(WriteOnceError::BackendUnavailable(_) | WriteOnceError::InternalError(_)) => {
+                    !holds_value
+                }
             };
             ensure!(
                 consistent,
@@ -268,7 +266,7 @@ mod defs {
                             "a read of acknowledged address {last} returned {value:?}"
                         );
                     }
-                    let tail = until_available(async || reader.tail("bus", 1).await).await?;
+                    let tail = until_available(async || reader.tail("bus").await).await?;
                     ensure!(
                         tail >= seen,
                         "tail {tail} is behind {seen} acknowledged writes"

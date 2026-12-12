@@ -81,7 +81,7 @@ where
     WOF::Impl: Clone + 'static,
 {
     fn tail_window_size(&self) -> u64 {
-        Q::TAIL_WINDOW_SIZE
+        self.space_fixture.create_impl().window_size().get()
     }
 }
 

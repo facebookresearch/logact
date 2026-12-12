@@ -175,14 +175,9 @@ impl<C: FencedConditionalWriteSpace, W: WriteCache> View<C, W> {
         .await
     }
 
-    pub(super) async fn tail(&self, window_size: u64) -> WriteOnceResult<ViewOutcome<u64>> {
-        self.query(async |backing_cws| {
-            backing_cws
-                .tail(&self.space_id, window_size)
-                .await
-                .map_err(map_error)
-        })
-        .await
+    pub(super) async fn tail(&self) -> WriteOnceResult<ViewOutcome<u64>> {
+        self.query(async |backing_cws| backing_cws.tail(&self.space_id).await.map_err(map_error))
+            .await
     }
 
     async fn flush(&self) -> WriteOnceResult<()> {
@@ -229,8 +224,8 @@ impl<C: FencedConditionalWriteSpace, W: WriteCache> View<C, W> {
             Err(error) => Err(error),
         };
 
-        // Takeover may delete this view's cache during a flush. Check the
-        // fence even on an error so a stale view can retry.
+        // A successor can replace the fence and delete the old cache before we flush.
+        // Check the fence even after NotFound so the query can retry on the new view.
         let current = self
             .backing_cws
             .read_fence(&self.space_id)

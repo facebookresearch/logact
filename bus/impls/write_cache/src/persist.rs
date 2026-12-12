@@ -21,7 +21,6 @@ fn map_error(error: ConditionalWriteError) -> WriteCacheError {
         ConditionalWriteError::TransactionConflict(error)
         | ConditionalWriteError::BackendUnavailable(error) => WriteCacheError::Unavailable(error),
         ConditionalWriteError::InternalError(error) => WriteCacheError::Internal(error),
-        error @ ConditionalWriteError::ZeroWindowSize => WriteCacheError::Internal(error.into()),
     }
 }
 

@@ -11,6 +11,7 @@ use std::time::Duration;
 use agentbus_api::environment::RealEnvironment;
 use agentbus_dynamodb::DynamoConditionalWriteSpace;
 use agentbus_tests::fixtures::IntegrationFixture;
+use agentbus_tests::fixtures::TEST_WINDOW_SIZE;
 use anyhow::Result;
 use aws_sdk_dynamodb::types::AttributeDefinition;
 use aws_sdk_dynamodb::types::KeySchemaElement;
@@ -132,7 +133,9 @@ impl DynamoConditionalWriteSpaceFixture {
             .send()
             .await?;
 
-        let space = DynamoConditionalWriteSpace::new(client, TABLE_NAME.to_string()).await?;
+        let space =
+            DynamoConditionalWriteSpace::new(client, TABLE_NAME.to_string(), TEST_WINDOW_SIZE)
+                .await?;
         Ok(Self {
             space,
             env,

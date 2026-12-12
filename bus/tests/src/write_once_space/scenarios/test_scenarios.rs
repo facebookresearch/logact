@@ -67,19 +67,19 @@ mod defs {
         let reader = fixture.create_impl();
         let mut writer = fixture.create_impl();
 
-        assert_eq!(reader.tail(DEFAULT_SPACE, 10).await?, 0);
+        assert_eq!(reader.tail(DEFAULT_SPACE).await?, 0);
 
         write_to_win(&mut writer, DEFAULT_SPACE, 0, "a").await?;
-        assert_eq!(reader.tail(DEFAULT_SPACE, 10).await?, 1);
+        assert_eq!(reader.tail(DEFAULT_SPACE).await?, 1);
 
         write_to_win(&mut writer, DEFAULT_SPACE, 1, "b").await?;
-        assert_eq!(reader.tail(DEFAULT_SPACE, 10).await?, 2);
+        assert_eq!(reader.tail(DEFAULT_SPACE).await?, 2);
 
         assert_lost(writer.write(DEFAULT_SPACE, 0, Bytes::from("a2")).await, 0);
-        assert_eq!(reader.tail(DEFAULT_SPACE, 10).await?, 2);
+        assert_eq!(reader.tail(DEFAULT_SPACE).await?, 2);
 
         write_to_win(&mut writer, DEFAULT_SPACE, 3, "d").await?;
-        assert_eq!(reader.tail(DEFAULT_SPACE, 10).await?, 2);
+        assert_eq!(reader.tail(DEFAULT_SPACE).await?, 2);
 
         Ok(())
     }
@@ -92,48 +92,18 @@ mod defs {
         let env = fixture.get_env();
 
         const NUM_ADDRESSES: u64 = 50;
+        let window_start = NUM_ADDRESSES.saturating_sub(reader.window_size().get());
         let mut written = vec![false; NUM_ADDRESSES as usize];
         for address in 0..NUM_ADDRESSES {
-            if env.with_rng(|rng| rng.random_bool(0.7)) {
+            if address < window_start || env.with_rng(|rng| rng.random_bool(0.7)) {
                 write_to_win(&mut writer, DEFAULT_SPACE, address, "value").await?;
                 written[address as usize] = true;
             }
         }
 
         let contiguous_tail = written.iter().position(|&w| !w).unwrap_or(written.len()) as u64;
-        let non_contiguous_tail = written
-            .iter()
-            .rposition(|&w| w)
-            .map(|i| i as u64 + 1)
-            .unwrap_or(0);
-        let window_size = non_contiguous_tail.saturating_sub(contiguous_tail).max(1);
 
-        assert_eq!(
-            reader.tail(DEFAULT_SPACE, window_size).await?,
-            contiguous_tail
-        );
-        Ok(())
-    }
-
-    /// Check that a zero window is rejected on empty and populated spaces.
-    #[scenario]
-    pub async fn run_test_tail_rejects_zero_window<F: WriteOnceSpaceTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let reader = fixture.create_impl();
-        let mut writer = fixture.create_impl();
-
-        assert!(matches!(
-            reader.tail(DEFAULT_SPACE, 0).await,
-            Err(WriteOnceError::ZeroWindowSize)
-        ));
-
-        write_to_win(&mut writer, DEFAULT_SPACE, 0, "a").await?;
-        assert!(matches!(
-            reader.tail(DEFAULT_SPACE, 0).await,
-            Err(WriteOnceError::ZeroWindowSize)
-        ));
-
+        assert_eq!(reader.tail(DEFAULT_SPACE).await?, contiguous_tail);
         Ok(())
     }
 
@@ -261,18 +231,12 @@ mod defs {
                 "address {address}"
             );
         }
-        assert_eq!(space.tail(DEFAULT_SPACE, 8).await?, tail);
-        let surviving_tail = expected
-            .iter()
-            .rposition(Option::is_some)
-            .map_or(0, |address| address as u64 + 1);
-        assert_eq!(space.tail(DEFAULT_SPACE, 1).await?, surviving_tail);
+        assert_eq!(space.tail(DEFAULT_SPACE).await?, tail);
         Ok(())
     }
 
     /// Expired writes read as empty and can be rewritten, while live ones still
-    /// conflict. A one-address tail window follows the last surviving entry;
-    /// a larger window can find an expired address before it.
+    /// conflict. Tail can find an expired address within the configured window.
     #[scenario(sim_only, ttl_ms = 100)]
     pub async fn run_test_ttl_expiry<F>(fixture: &F) -> Result<()>
     where

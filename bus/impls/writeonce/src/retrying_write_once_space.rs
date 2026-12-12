@@ -8,6 +8,7 @@
 //! RetryingWriteOnceSpace: retries transient failures of a WriteOnceSpace.
 
 use std::cell::Cell;
+use std::num::NonZeroU64;
 use std::rc::Rc;
 
 use agentbus_api::Environment;
@@ -55,8 +56,7 @@ fn is_transient(error: &WriteOnceError) -> bool {
         WriteOnceError::Timeout(_) | WriteOnceError::BackendUnavailable(_) => true,
         WriteOnceError::AddressAlreadyExists(_)
         | WriteOnceError::AmbiguousWrite(_)
-        | WriteOnceError::InternalError(_)
-        | WriteOnceError::ZeroWindowSize => false,
+        | WriteOnceError::InternalError(_) => false,
     }
 }
 
@@ -69,11 +69,15 @@ fn decide(error: &WriteOnceError) -> RetryDecision {
 }
 
 impl<W: WriteOnceSpace + Clone, E: Environment> WriteOnceSpace for RetryingWriteOnceSpace<W, E> {
-    async fn tail(&self, space_id: &str, window_size: u64) -> WriteOnceResult<u64> {
+    fn window_size(&self) -> NonZeroU64 {
+        self.inner.window_size()
+    }
+
+    async fn tail(&self, space_id: &str) -> WriteOnceResult<u64> {
         retry(
             &*self.environment,
             self.config,
-            || self.inner.tail(space_id, window_size),
+            || self.inner.tail(space_id),
             decide,
         )
         .await

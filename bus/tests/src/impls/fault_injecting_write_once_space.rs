@@ -8,6 +8,7 @@
 //! FaultInjectingWriteOnceSpace: A wrapper that injects faults into any WriteOnceSpace implementation
 
 use std::cell::Cell;
+use std::num::NonZeroU64;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -49,8 +50,12 @@ impl<W> AmbiguousOnceWriteOnceSpace<W> {
 }
 
 impl<W: WriteOnceSpace> WriteOnceSpace for AmbiguousOnceWriteOnceSpace<W> {
-    async fn tail(&self, space_id: &str, window_size: u64) -> WriteOnceResult<u64> {
-        self.inner.tail(space_id, window_size).await
+    fn window_size(&self) -> NonZeroU64 {
+        self.inner.window_size()
+    }
+
+    async fn tail(&self, space_id: &str) -> WriteOnceResult<u64> {
+        self.inner.tail(space_id).await
     }
 
     async fn write(&mut self, space_id: &str, address: u64, value: Bytes) -> WriteOnceResult<()> {
@@ -125,11 +130,15 @@ impl<W: WriteOnceSpace + Clone, LatencyMs: Distribution<u64>>
 impl<W: WriteOnceSpace + Clone + 'static, LatencyMs: Distribution<u64> + Clone + 'static>
     WriteOnceSpace for FaultInjectingWriteOnceSpace<W, LatencyMs>
 {
-    async fn tail(&self, space_id: &str, window_size: u64) -> WriteOnceResult<u64> {
+    fn window_size(&self) -> NonZeroU64 {
+        self.inner.window_size()
+    }
+
+    async fn tail(&self, space_id: &str) -> WriteOnceResult<u64> {
         let ms = self.env.with_rng(|rng| self.read_latency_ms.sample(rng));
         self.env.sleep(Duration::from_millis(ms)).await;
 
-        self.inner.tail(space_id, window_size).await
+        self.inner.tail(space_id).await
     }
 
     async fn write(&mut self, space_id: &str, address: u64, value: Bytes) -> WriteOnceResult<()> {
@@ -184,6 +193,7 @@ mod tests {
 
     use super::*;
     use crate::common::helpers::variant_name_to_payload;
+    use crate::fixtures::TEST_WINDOW_SIZE;
 
     #[derive(Clone)]
     struct ConflictingSpace {
@@ -192,8 +202,12 @@ mod tests {
     }
 
     impl ConditionalWriteSpace for ConflictingSpace {
-        async fn tail(&self, space_id: &str, window_size: u64) -> ConditionalWriteResult<u64> {
-            self.inner.tail(space_id, window_size).await
+        fn window_size(&self) -> NonZeroU64 {
+            self.inner.window_size()
+        }
+
+        async fn tail(&self, space_id: &str) -> ConditionalWriteResult<u64> {
+            self.inner.tail(space_id).await
         }
 
         async fn write(
@@ -232,7 +246,7 @@ mod tests {
         futures::executor::block_on(async {
             let env = Rc::new(Simulator::new(0));
             let space = ConflictingSpace {
-                inner: InMemoryConditionalWriteSpace::new(env.clone()),
+                inner: InMemoryConditionalWriteSpace::new(env.clone(), TEST_WINDOW_SIZE),
                 conflict_next_write: Rc::new(Cell::new(true)),
             };
             let bus = WriteOnceAgentBusV2::<_, _>::new(WriteOnceSpaceAdapter::new(space), env);

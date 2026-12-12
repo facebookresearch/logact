@@ -10,6 +10,8 @@
 //! This allows multiple frontends to share a single WriteOnceSpace backend,
 //! enabling testing of contention and retry-on-conflict scenarios.
 
+use std::num::NonZeroU64;
+
 use agentbus_api::WriteOnceError;
 use agentbus_api::WriteOnceResult;
 use agentbus_api::WriteOnceSpace;
@@ -37,7 +39,6 @@ enum Message {
     },
     Tail {
         space_id: String,
-        window_size: u64,
         response_tx: oneshot::Sender<WriteOnceResult<u64>>,
     },
 }
@@ -49,6 +50,7 @@ enum Message {
 #[derive(Clone)]
 pub struct ChanneledWriteOnceSpace {
     tx: UnboundedSender<Message>,
+    window_size: NonZeroU64,
 }
 
 /// ChanneledWriteOnceSpaceBackend - background worker that owns the actual WriteOnceSpace.
@@ -66,7 +68,10 @@ impl ChanneledWriteOnceSpace {
     /// as an async task (e.g., `env.spawn(backend.run())`).
     pub fn new<W: WriteOnceSpace>(space: W) -> (Self, ChanneledWriteOnceSpaceBackend<W>) {
         let (tx, rx) = unbounded();
-        let frontend = Self { tx };
+        let frontend = Self {
+            tx,
+            window_size: space.window_size(),
+        };
         let backend = ChanneledWriteOnceSpaceBackend { rx, space };
         (frontend, backend)
     }
@@ -109,13 +114,12 @@ impl ChanneledWriteOnceSpace {
     }
 
     /// Helper for tail calls.
-    async fn call_tail(&self, space_id: &str, window_size: u64) -> WriteOnceResult<u64> {
+    async fn call_tail(&self, space_id: &str) -> WriteOnceResult<u64> {
         let (response_tx, response_rx) = oneshot::channel();
 
         self.tx
             .unbounded_send(Message::Tail {
                 space_id: space_id.to_string(),
-                window_size,
                 response_tx,
             })
             .map_err(|e| WriteOnceError::BackendUnavailable(AnyhowError::new(e)))?;
@@ -129,8 +133,12 @@ impl ChanneledWriteOnceSpace {
 }
 
 impl WriteOnceSpace for ChanneledWriteOnceSpace {
-    async fn tail(&self, space_id: &str, window_size: u64) -> WriteOnceResult<u64> {
-        self.call_tail(space_id, window_size).await
+    fn window_size(&self) -> NonZeroU64 {
+        self.window_size
+    }
+
+    async fn tail(&self, space_id: &str) -> WriteOnceResult<u64> {
+        self.call_tail(space_id).await
     }
 
     async fn write(&mut self, space_id: &str, address: u64, value: Bytes) -> WriteOnceResult<()> {
@@ -169,10 +177,9 @@ impl<W: WriteOnceSpace> ChanneledWriteOnceSpaceBackend<W> {
                 }
                 Message::Tail {
                     space_id,
-                    window_size,
                     response_tx,
                 } => {
-                    let result = self.space.tail(&space_id, window_size).await;
+                    let result = self.space.tail(&space_id).await;
                     let _ = response_tx.send(result);
                 }
             }
@@ -188,7 +195,8 @@ mod tests {
 
     #[test]
     fn a_closed_channel_returns_a_read_error() {
-        let (space, backend) = ChanneledWriteOnceSpace::new(InMemoryWriteOnceSpace::new());
+        let (space, backend) =
+            ChanneledWriteOnceSpace::new(InMemoryWriteOnceSpace::new(NonZeroU64::MIN));
         drop(backend);
         assert!(matches!(
             futures::executor::block_on(space.read("a", 0)),

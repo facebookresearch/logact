@@ -11,7 +11,6 @@ mod defs {
 
     use std::time::Duration;
 
-    use agentbus_api::ConditionalWriteError;
     use agentbus_api::ConditionalWriteSpace;
     use agentbus_api::FenceVersion;
     use agentbus_api::FencedConditionalWriteSpace;
@@ -517,44 +516,41 @@ mod defs {
     pub async fn run_test_tail<F: ConditionalWriteSpaceTestFixture>(fixture: &F) -> Result<()> {
         let mut client = fixture.create_impl();
 
-        let tail = client.tail(DEFAULT_SPACE, 10).await?;
+        let tail = client.tail(DEFAULT_SPACE).await?;
         assert_eq!(tail, 0, "empty space should have tail 0");
 
         let version = client
             .write(DEFAULT_SPACE, 0, None, Bytes::from("a"))
             .await?
             .expect("first write should succeed");
-        let tail = client.tail(DEFAULT_SPACE, 10).await?;
+        let tail = client.tail(DEFAULT_SPACE).await?;
         assert_eq!(tail, 1, "after writing addr 0, tail should be 1");
 
         client
             .write(DEFAULT_SPACE, 1, None, Bytes::from("b"))
             .await?;
-        let tail = client.tail(DEFAULT_SPACE, 10).await?;
+        let tail = client.tail(DEFAULT_SPACE).await?;
         assert_eq!(tail, 2, "after writing addrs 0 and 1, tail should be 2");
 
         client
             .write(DEFAULT_SPACE, 0, Some(version), Bytes::from("a2"))
             .await?
             .expect("overwrite should succeed");
-        let tail = client.tail(DEFAULT_SPACE, 10).await?;
+        let tail = client.tail(DEFAULT_SPACE).await?;
         assert_eq!(tail, 2, "overwriting existing addr should not change tail");
 
         // Skip addr 2, write addr 3 — tail stops at first gap
         client
             .write(DEFAULT_SPACE, 3, None, Bytes::from("d"))
             .await?;
-        let tail = client.tail(DEFAULT_SPACE, 10).await?;
+        let tail = client.tail(DEFAULT_SPACE).await?;
         assert_eq!(tail, 2, "tail should stop at first gap (addr 2)");
 
         Ok(())
     }
 
-    /// Test tail with random writes and a computed window_size.
-    ///
-    /// Writes to a random subset of addresses, then computes the correct
-    /// window_size from the resulting pattern and verifies tail() returns
-    /// the expected contiguous tail.
+    /// Check tail against the first hole in a random pattern of writes
+    /// within the configured window.
     #[scenario]
     pub async fn run_test_tail_with_holes<F: ConditionalWriteSpaceTestFixture>(
         fixture: &F,
@@ -563,10 +559,11 @@ mod defs {
         let env = fixture.get_env();
 
         const NUM_ADDRESSES: u64 = 50;
+        let window_start = NUM_ADDRESSES.saturating_sub(client.window_size().get());
 
         let mut written = vec![false; NUM_ADDRESSES as usize];
         for addr in 0..NUM_ADDRESSES {
-            if env.with_rng(|rng| rng.random_bool(0.7)) {
+            if addr < window_start || env.with_rng(|rng| rng.random_bool(0.7)) {
                 client
                     .write(DEFAULT_SPACE, addr, None, Bytes::from(format!("{}", addr)))
                     .await?;
@@ -575,39 +572,9 @@ mod defs {
         }
 
         let contiguous_tail = written.iter().position(|&w| !w).unwrap_or(written.len()) as u64;
-        let non_contiguous_tail = written
-            .iter()
-            .rposition(|&w| w)
-            .map(|i| i as u64 + 1)
-            .unwrap_or(0);
-        let window_size = non_contiguous_tail.saturating_sub(contiguous_tail).max(1);
 
-        let tail = client.tail(DEFAULT_SPACE, window_size).await?;
+        let tail = client.tail(DEFAULT_SPACE).await?;
         assert_eq!(tail, contiguous_tail);
-
-        Ok(())
-    }
-
-    /// Check that a zero window is rejected on empty and populated spaces.
-    #[scenario]
-    pub async fn run_test_tail_rejects_zero_window<F: ConditionalWriteSpaceTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let mut client = fixture.create_impl();
-
-        assert!(matches!(
-            client.tail(DEFAULT_SPACE, 0).await,
-            Err(ConditionalWriteError::ZeroWindowSize)
-        ));
-
-        client
-            .write(DEFAULT_SPACE, 0, None, Bytes::from("a"))
-            .await?
-            .expect("first write should succeed");
-        assert!(matches!(
-            client.tail(DEFAULT_SPACE, 0).await,
-            Err(ConditionalWriteError::ZeroWindowSize)
-        ));
 
         Ok(())
     }
@@ -670,7 +637,7 @@ mod defs {
         assert_eq!(client.read_fence(DEFAULT_SPACE).await?, Some(fence.clone()));
         assert_eq!(client.read(DEFAULT_SPACE, 0).await?, None);
         assert_eq!(
-            client.tail(DEFAULT_SPACE, 1).await?,
+            client.tail(DEFAULT_SPACE).await?,
             0,
             "the fence slot must not count as an address"
         );
@@ -686,7 +653,7 @@ mod defs {
             .write(DEFAULT_SPACE, 1, None, Bytes::from("plain"))
             .await?
             .expect("plain writes share the space");
-        assert_eq!(client.tail(DEFAULT_SPACE, 2).await?, 2);
+        assert_eq!(client.tail(DEFAULT_SPACE).await?, 2);
         for (address, value) in [(0, "data"), (1, "plain")] {
             assert_eq!(
                 client

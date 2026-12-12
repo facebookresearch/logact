@@ -6,13 +6,13 @@
  */
 
 use std::cell::RefCell;
+use std::num::NonZeroU64;
 use std::rc::Rc;
 use std::time::Duration;
 
 use agentbus_api::Environment;
 use agentbus_api::TtlCheck;
 use agentbus_api::WallClockTtl;
-use agentbus_api::WriteOnceError;
 use agentbus_api::WriteOnceResult;
 use agentbus_api::WriteOnceSpace;
 use bytes::Bytes;
@@ -28,27 +28,27 @@ use crate::in_memory_write_once_space_state::InMemoryWriteOnceSpaceState;
 pub struct InMemoryWriteOnceSpace {
     state: Rc<RefCell<InMemoryWriteOnceSpaceState>>,
     ttl: Option<WallClockTtl>,
-}
-
-impl Default for InMemoryWriteOnceSpace {
-    fn default() -> Self {
-        Self::new()
-    }
+    window_size: NonZeroU64,
 }
 
 impl InMemoryWriteOnceSpace {
-    pub fn new() -> Self {
+    pub fn new(window_size: NonZeroU64) -> Self {
         Self {
             state: Rc::new(RefCell::new(InMemoryWriteOnceSpaceState::new())),
             ttl: None,
+            window_size,
         }
     }
 
     /// Expire each write `ttl` after it is stored.
-    pub fn with_ttl<E: Environment + 'static>(environment: Rc<E>, ttl: Duration) -> Self {
+    pub fn with_ttl<E: Environment + 'static>(
+        environment: Rc<E>,
+        ttl: Duration,
+        window_size: NonZeroU64,
+    ) -> Self {
         Self {
             ttl: Some(WallClockTtl::new(environment, ttl)),
-            ..Self::new()
+            ..Self::new(window_size)
         }
     }
 
@@ -58,10 +58,12 @@ impl InMemoryWriteOnceSpace {
 }
 
 impl WriteOnceSpace for InMemoryWriteOnceSpace {
-    async fn tail(&self, space_id: &str, window_size: u64) -> WriteOnceResult<u64> {
-        if window_size == 0 {
-            return Err(WriteOnceError::ZeroWindowSize);
-        }
+    fn window_size(&self) -> NonZeroU64 {
+        self.window_size
+    }
+
+    async fn tail(&self, space_id: &str) -> WriteOnceResult<u64> {
+        let window_size = self.window_size.get();
 
         Ok(self
             .state

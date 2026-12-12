@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::collections::VecDeque;
+use std::num::NonZeroU64;
 use std::rc::Rc;
 use std::task::Poll;
 
@@ -24,13 +25,14 @@ use crate::event_loop::EventLoop;
 use crate::sequencer::Claim;
 use crate::sequencer::Sequencer;
 
-// Appends to a bus may have up to this many writes in flight.
-const WINDOW_SIZE: u64 = 8;
-
-/// Assigns append positions for a bus, with up to `WINDOW_SIZE` writes in flight.
+/// Assigns append positions for a bus, with up to [`Self::WINDOW_SIZE`] writes in flight.
 /// A loop owns the state and handles requests in order; the methods send them.
 pub struct WindowedSequencer {
     event_loop: EventLoop<Request>,
+}
+
+impl WindowedSequencer {
+    pub const WINDOW_SIZE: NonZeroU64 = NonZeroU64::new(8).unwrap();
 }
 
 enum Request {
@@ -77,7 +79,7 @@ pub struct WindowedClaim {
 impl<E: Environment + 'static> Sequencer<E> for WindowedSequencer {
     type Claim<'a> = WindowedClaim;
 
-    const TAIL_WINDOW_SIZE: u64 = WINDOW_SIZE;
+    const TAIL_WINDOW_SIZE: u64 = Self::WINDOW_SIZE.get();
 
     fn new(next: u64, environment: Rc<E>) -> Self {
         Self {
@@ -179,7 +181,7 @@ impl Window {
         if self.base >= bound {
             return Poll::Ready(None);
         }
-        match (self.base..bound.min(self.base + WINDOW_SIZE))
+        match (self.base..bound.min(self.base + WindowedSequencer::WINDOW_SIZE.get()))
             .find(|position| !self.slots.contains_key(position))
         {
             Some(position) => {

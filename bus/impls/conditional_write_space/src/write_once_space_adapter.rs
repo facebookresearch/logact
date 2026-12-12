@@ -5,6 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::num::NonZeroU64;
+
 use agentbus_api::ConditionalWriteError;
 use agentbus_api::ConditionalWriteSpace;
 use agentbus_api::WriteOnceError;
@@ -30,7 +32,6 @@ impl<C> WriteOnceSpaceAdapter<C> {
 
 fn map_conditional_read_error(error: ConditionalWriteError) -> WriteOnceError {
     match error {
-        ConditionalWriteError::ZeroWindowSize => WriteOnceError::ZeroWindowSize,
         ConditionalWriteError::TransactionConflict(source) => {
             WriteOnceError::BackendUnavailable(source)
         }
@@ -52,9 +53,13 @@ fn map_conditional_write_error(error: ConditionalWriteError, address: u64) -> Wr
 }
 
 impl<C: ConditionalWriteSpace> WriteOnceSpace for WriteOnceSpaceAdapter<C> {
-    async fn tail(&self, space_id: &str, window_size: u64) -> WriteOnceResult<u64> {
+    fn window_size(&self) -> NonZeroU64 {
+        self.inner.window_size()
+    }
+
+    async fn tail(&self, space_id: &str) -> WriteOnceResult<u64> {
         self.inner
-            .tail(space_id, window_size)
+            .tail(space_id)
             .await
             .map_err(map_conditional_read_error)
     }
@@ -101,8 +106,12 @@ mod tests {
     }
 
     impl ConditionalWriteSpace for ConflictingSpace {
-        async fn tail(&self, space_id: &str, window_size: u64) -> ConditionalWriteResult<u64> {
-            self.inner.tail(space_id, window_size).await
+        fn window_size(&self) -> NonZeroU64 {
+            self.inner.window_size()
+        }
+
+        async fn tail(&self, space_id: &str) -> ConditionalWriteResult<u64> {
+            self.inner.tail(space_id).await
         }
 
         async fn write(
@@ -141,7 +150,10 @@ mod tests {
         futures::executor::block_on(async {
             for apply_write in [false, true] {
                 let mut space = WriteOnceSpaceAdapter::new(ConflictingSpace {
-                    inner: InMemoryConditionalWriteSpace::new(Rc::new(RealEnvironment::new())),
+                    inner: InMemoryConditionalWriteSpace::new(
+                        Rc::new(RealEnvironment::new()),
+                        NonZeroU64::MIN,
+                    ),
                     apply_write,
                     fail_reads: false,
                 });
@@ -163,7 +175,10 @@ mod tests {
     fn read_conflicts_are_backend_unavailable() {
         futures::executor::block_on(async {
             let space = WriteOnceSpaceAdapter::new(ConflictingSpace {
-                inner: InMemoryConditionalWriteSpace::new(Rc::new(RealEnvironment::new())),
+                inner: InMemoryConditionalWriteSpace::new(
+                    Rc::new(RealEnvironment::new()),
+                    NonZeroU64::MIN,
+                ),
                 apply_write: false,
                 fail_reads: true,
             });

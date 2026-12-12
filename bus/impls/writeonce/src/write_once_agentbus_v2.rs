@@ -61,8 +61,7 @@ fn read_error_to_bus(error: WriteOnceError) -> AgentBusError {
         ),
         error @ (WriteOnceError::InternalError(_)
         | WriteOnceError::AddressAlreadyExists(_)
-        | WriteOnceError::AmbiguousWrite(_)
-        | WriteOnceError::ZeroWindowSize) => {
+        | WriteOnceError::AmbiguousWrite(_)) => {
             AgentBusError::Internal(anyhow::Error::new(error).context("WriteOnceSpace read failed"))
         }
     }
@@ -74,7 +73,6 @@ struct WriteOnceAgentBusState<W: WriteOnceSpace, E: Environment, Q: Sequencer<E>
     environment: Rc<E>,
     // Evicting a sequencer that is still in use lets a later append claim its positions.
     sequencers: LruCache<String, Rc<Q>>,
-    tail_window_size: u64,
 }
 
 /// WriteOnceAgentBusV2 - AgentBus backed by a write-once address space.
@@ -119,33 +117,19 @@ impl<W: WriteOnceSpace + Clone + 'static, E: Environment, Q: Sequencer<E>>
         environment: Rc<E>,
         next_positions_capacity: NonZeroUsize,
     ) -> Self {
+        let window_size = space.window_size().get();
+        assert!(
+            window_size >= Q::TAIL_WINDOW_SIZE,
+            "space window {window_size} is smaller than the sequencer's {}",
+            Q::TAIL_WINDOW_SIZE
+        );
         Self {
             state: Rc::new(RefCell::new(WriteOnceAgentBusState {
                 space,
                 environment,
                 sequencers: LruCache::new(next_positions_capacity),
-                tail_window_size: Q::TAIL_WINDOW_SIZE,
             })),
         }
-    }
-
-    /// Looks for the tail `tail_window_size` positions back instead of the
-    /// sequencer's `TAIL_WINDOW_SIZE`. Every bus instance on a space must look
-    /// at least as far back as any instance writing to it may leave positions
-    /// unwritten, so instances that write one at a time look as far back as
-    /// windowed ones before any start writing.
-    pub fn with_tail_window_size(self, tail_window_size: u64) -> Self {
-        assert!(
-            tail_window_size >= Q::TAIL_WINDOW_SIZE,
-            "tail window {tail_window_size} is smaller than the sequencer's {}",
-            Q::TAIL_WINDOW_SIZE
-        );
-        self.state.borrow_mut().tail_window_size = tail_window_size;
-        self
-    }
-
-    fn tail_window_size(&self) -> u64 {
-        self.state.borrow().tail_window_size
     }
 }
 
@@ -227,7 +211,7 @@ impl<W: WriteOnceSpace + Clone + 'static, E: Environment + 'static, Q: Sequencer
                 }
                 (Err(WriteOnceError::AddressAlreadyExists(_)), false) => {
                     let new_position = space
-                        .tail(&prefixed_space_id(&bus_id), self.tail_window_size())
+                        .tail(&prefixed_space_id(&bus_id))
                         .await
                         .map_err(tail_error_to_bus)?;
                     debug!(
@@ -249,12 +233,7 @@ impl<W: WriteOnceSpace + Clone + 'static, E: Environment + 'static, Q: Sequencer
                         anyhow::Error::new(error).context("WriteOnceSpace write failed"),
                     )
                 }
-                (
-                    Err(
-                        error @ (WriteOnceError::InternalError(_) | WriteOnceError::ZeroWindowSize),
-                    ),
-                    _,
-                ) => AgentBusError::Internal(
+                (Err(error @ WriteOnceError::InternalError(_)), _) => AgentBusError::Internal(
                     anyhow::Error::new(error).context("WriteOnceSpace write failed"),
                 ),
             };
@@ -289,7 +268,7 @@ impl<W: WriteOnceSpace + Clone + 'static, E: Environment + 'static, Q: Sequencer
         // Use tail() to find the first unwritten position
         let space = { self.state.borrow().space.clone() };
         let end_position = space
-            .tail(&prefixed_space_id(&bus_id), self.tail_window_size())
+            .tail(&prefixed_space_id(&bus_id))
             .await
             .map_err(tail_error_to_bus)?;
 
@@ -400,7 +379,7 @@ impl<W: WriteOnceSpace + Clone + 'static, E: Environment + 'static, Q: Sequencer
         let bus_id = bus_id.agent_bus_id.as_str();
         let space = { self.state.borrow().space.clone() };
         let tail_position = space
-            .tail(&prefixed_space_id(bus_id), self.tail_window_size())
+            .tail(&prefixed_space_id(bus_id))
             .await
             .map_err(tail_error_to_bus)?;
         let sequencer = self.state.borrow_mut().sequencers.peek(bus_id).cloned();
@@ -425,7 +404,7 @@ impl<W: WriteOnceSpace + Clone + 'static, E: Environment + 'static, Q: Sequencer
             return Ok(sequencer);
         }
         let tail = space
-            .tail(&prefixed_space_id(bus_id), self.tail_window_size())
+            .tail(&prefixed_space_id(bus_id))
             .await
             .map_err(tail_error_to_bus)?;
         let environment = self.state.borrow().environment.clone();
@@ -595,8 +574,7 @@ fn written(result: &WriteOnceResult<()>) -> bool {
             WriteOnceError::AmbiguousWrite(_)
             | WriteOnceError::Timeout(_)
             | WriteOnceError::BackendUnavailable(_)
-            | WriteOnceError::InternalError(_)
-            | WriteOnceError::ZeroWindowSize,
+            | WriteOnceError::InternalError(_),
         ) => false,
     }
 }
@@ -650,6 +628,7 @@ mod tests {
     use std::cell::Cell;
     use std::collections::HashSet;
     use std::future::Future;
+    use std::num::NonZeroU64;
     use std::pin::Pin;
     use std::task::Context;
     use std::task::Poll;
@@ -664,7 +643,7 @@ mod tests {
 
     /// Fails a write with `AmbiguousWrite` while another write to the same
     /// address is in flight, as ZippyDB reports a transaction conflict.
-    #[derive(Clone, Default)]
+    #[derive(Clone)]
     struct OverlapConflictSpace {
         inner: InMemoryWriteOnceSpace,
         in_flight: Rc<RefCell<HashSet<u64>>>,
@@ -686,8 +665,12 @@ mod tests {
     }
 
     impl WriteOnceSpace for OverlapConflictSpace {
-        async fn tail(&self, space_id: &str, window_size: u64) -> WriteOnceResult<u64> {
-            self.inner.tail(space_id, window_size).await
+        fn window_size(&self) -> NonZeroU64 {
+            self.inner.window_size()
+        }
+
+        async fn tail(&self, space_id: &str) -> WriteOnceResult<u64> {
+            self.inner.tail(space_id).await
         }
 
         async fn write(
@@ -716,7 +699,10 @@ mod tests {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let bus: WriteOnceAgentBusV2<_, _, WindowedSequencer> = WriteOnceAgentBusV2::new(
-                    OverlapConflictSpace::default(),
+                    OverlapConflictSpace {
+                        inner: InMemoryWriteOnceSpace::new(WindowedSequencer::WINDOW_SIZE),
+                        in_flight: Rc::default(),
+                    },
                     Rc::new(RealEnvironment::new()),
                 );
                 let append = || {
@@ -746,8 +732,12 @@ mod tests {
     }
 
     impl WriteOnceSpace for UnavailableAtZeroSpace {
-        async fn tail(&self, space_id: &str, window_size: u64) -> WriteOnceResult<u64> {
-            self.inner.tail(space_id, window_size).await
+        fn window_size(&self) -> NonZeroU64 {
+            self.inner.window_size()
+        }
+
+        async fn tail(&self, space_id: &str) -> WriteOnceResult<u64> {
+            self.inner.tail(space_id).await
         }
 
         async fn write(
@@ -777,7 +767,7 @@ mod tests {
             .run_until(async {
                 let bus: WriteOnceAgentBusV2<_, _, WindowedSequencer> = WriteOnceAgentBusV2::new(
                     UnavailableAtZeroSpace {
-                        inner: InMemoryWriteOnceSpace::default(),
+                        inner: InMemoryWriteOnceSpace::new(WindowedSequencer::WINDOW_SIZE),
                         failures: Rc::new(Cell::new(MAX_REWRITES + 1)),
                     },
                     Rc::new(RealEnvironment::new()),

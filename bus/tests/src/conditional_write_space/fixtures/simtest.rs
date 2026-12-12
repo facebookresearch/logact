@@ -15,6 +15,7 @@ use conformance::ConformanceFixture;
 use conformance::TestConfig;
 
 use crate::fixtures::SimulatorFixture;
+use crate::fixtures::TEST_WINDOW_SIZE;
 use crate::impls::latency_wrapper::LatencyWrapper;
 use crate::simulator::Simulator;
 
@@ -45,8 +46,10 @@ impl SimulatorFixture for InMemoryConditionalWriteSpaceFixture {
     fn try_new_with_config(simulator: Simulator, config: &TestConfig) -> Result<Self> {
         let env = Rc::new(simulator);
         let space = match config.ttl {
-            Some(ttl) => InMemoryConditionalWriteSpace::with_ttl(env.clone(), ttl),
-            None => InMemoryConditionalWriteSpace::new(env.clone()),
+            Some(ttl) => {
+                InMemoryConditionalWriteSpace::with_ttl(env.clone(), ttl, TEST_WINDOW_SIZE)
+            }
+            None => InMemoryConditionalWriteSpace::new(env.clone(), TEST_WINDOW_SIZE),
         };
         Ok(Self {
             space: LatencyWrapper::new(space, env.clone()),

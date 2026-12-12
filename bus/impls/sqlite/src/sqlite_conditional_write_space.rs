@@ -5,6 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::num::NonZeroU64;
+
 use agentbus_api::ConditionalWriteError;
 use agentbus_api::ConditionalWriteResult;
 use agentbus_api::ConditionalWriteSpace;
@@ -38,11 +40,12 @@ impl ToSql for SqliteBlob {
 #[derive(Clone)]
 pub struct SqliteConditionalWriteSpace {
     db: SqliteDb,
+    window_size: NonZeroU64,
 }
 
 impl SqliteConditionalWriteSpace {
     /// Create a `SqliteConditionalWriteSpace`, initializing the backing table if needed.
-    pub fn new(db: &SqliteDb) -> anyhow::Result<Self> {
+    pub fn new(db: &SqliteDb, window_size: NonZeroU64) -> anyhow::Result<Self> {
         db.execute_blocking(
             "CREATE TABLE IF NOT EXISTS conditional_write (
                 space_id TEXT    NOT NULL,
@@ -62,7 +65,10 @@ impl SqliteConditionalWriteSpace {
             [],
         )?;
 
-        Ok(Self { db: db.clone() })
+        Ok(Self {
+            db: db.clone(),
+            window_size,
+        })
     }
 }
 
@@ -104,17 +110,22 @@ fn write_error(error: AnyhowError) -> ConditionalWriteError {
 }
 
 impl ConditionalWriteSpace for SqliteConditionalWriteSpace {
-    async fn tail(&self, space_id: &str, window_size: u64) -> ConditionalWriteResult<u64> {
-        if window_size == 0 {
-            return Err(ConditionalWriteError::ZeroWindowSize);
-        }
+    fn window_size(&self) -> NonZeroU64 {
+        self.window_size
+    }
+
+    async fn tail(&self, space_id: &str) -> ConditionalWriteResult<u64> {
+        let window_size = self.window_size.get();
 
         let addrs: Vec<u64> = self
             .db
             .query_rows(
                 "SELECT address FROM conditional_write WHERE space_id = ?1
                  ORDER BY address DESC LIMIT ?2",
-                (space_id.to_owned(), window_size as i64),
+                (
+                    space_id.to_owned(),
+                    i64::try_from(window_size).unwrap_or(i64::MAX),
+                ),
                 |row| row.get::<_, i64>(0).map(|address| address as u64),
             )
             .await
@@ -376,7 +387,7 @@ mod tests {
     async fn write_none_succeeds_on_empty_address() {
         let dir = tempfile::tempdir().unwrap();
         let db = SqliteDb::open(&dir.path().join("test.db")).unwrap();
-        let mut space = SqliteConditionalWriteSpace::new(&db).unwrap();
+        let mut space = SqliteConditionalWriteSpace::new(&db, NonZeroU64::MIN).unwrap();
 
         let wrote = space
             .write("s", 0, None, Bytes::from_static(b"hello"))
@@ -396,7 +407,7 @@ mod tests {
     async fn write_none_fails_on_occupied_address() {
         let dir = tempfile::tempdir().unwrap();
         let db = SqliteDb::open(&dir.path().join("test.db")).unwrap();
-        let mut space = SqliteConditionalWriteSpace::new(&db).unwrap();
+        let mut space = SqliteConditionalWriteSpace::new(&db, NonZeroU64::MIN).unwrap();
 
         space
             .write("s", 0, None, Bytes::from_static(b"first"))
@@ -417,7 +428,7 @@ mod tests {
     async fn cas_update_succeeds_with_correct_version() {
         let dir = tempfile::tempdir().unwrap();
         let db = SqliteDb::open(&dir.path().join("test.db")).unwrap();
-        let mut space = SqliteConditionalWriteSpace::new(&db).unwrap();
+        let mut space = SqliteConditionalWriteSpace::new(&db, NonZeroU64::MIN).unwrap();
 
         space
             .write("s", 0, None, Bytes::from_static(b"v1"))
@@ -444,7 +455,7 @@ mod tests {
     async fn cas_update_fails_with_wrong_version() {
         let dir = tempfile::tempdir().unwrap();
         let db = SqliteDb::open(&dir.path().join("test.db")).unwrap();
-        let mut space = SqliteConditionalWriteSpace::new(&db).unwrap();
+        let mut space = SqliteConditionalWriteSpace::new(&db, NonZeroU64::MIN).unwrap();
 
         space
             .write("s", 0, None, Bytes::from_static(b"v1"))
@@ -467,7 +478,7 @@ mod tests {
     async fn cas_update_returns_error_with_bogus_version() {
         let dir = tempfile::tempdir().unwrap();
         let db = SqliteDb::open(&dir.path().join("test.db")).unwrap();
-        let mut space = SqliteConditionalWriteSpace::new(&db).unwrap();
+        let mut space = SqliteConditionalWriteSpace::new(&db, NonZeroU64::MIN).unwrap();
 
         space
             .write("s", 0, None, Bytes::from_static(b"v1"))
@@ -496,7 +507,7 @@ mod tests {
 
         {
             let db = SqliteDb::open(&path).unwrap();
-            let mut space = SqliteConditionalWriteSpace::new(&db).unwrap();
+            let mut space = SqliteConditionalWriteSpace::new(&db, NonZeroU64::MIN).unwrap();
             space
                 .write("s", 0, None, Bytes::from_static(b"persisted"))
                 .await
@@ -505,7 +516,7 @@ mod tests {
 
         {
             let db = SqliteDb::open(&path).unwrap();
-            let space = SqliteConditionalWriteSpace::new(&db).unwrap();
+            let space = SqliteConditionalWriteSpace::new(&db, NonZeroU64::MIN).unwrap();
             let val = space.read("s", 0).await.unwrap().unwrap();
             assert_eq!(
                 val.value,
@@ -520,7 +531,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.db");
         let db = SqliteDb::open(&path).unwrap();
-        let mut space = SqliteConditionalWriteSpace::new(&db).unwrap();
+        let mut space = SqliteConditionalWriteSpace::new(&db, NonZeroU64::MIN).unwrap();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
@@ -534,7 +545,7 @@ mod tests {
             let barrier = barrier.clone();
             thread::spawn(move || {
                 let db = SqliteDb::open(&path).unwrap();
-                let mut space = SqliteConditionalWriteSpace::new(&db).unwrap();
+                let mut space = SqliteConditionalWriteSpace::new(&db, NonZeroU64::MIN).unwrap();
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .build()
                     .unwrap();
@@ -572,7 +583,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.db");
         let db = SqliteDb::open(&path).unwrap();
-        let mut space = SqliteConditionalWriteSpace::new(&db).unwrap();
+        let mut space = SqliteConditionalWriteSpace::new(&db, NonZeroU64::MIN).unwrap();
         db.query_rows("PRAGMA busy_timeout = 0", [], |_| Ok(()))
             .await
             .unwrap();

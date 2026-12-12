@@ -24,6 +24,7 @@ use rand::distr::Uniform;
 use crate::common::fault_config::FaultConfig;
 use crate::conditional_write_space::fixtures::simtest::InMemoryConditionalWriteSpaceFixture;
 use crate::fixtures::SimulatorFixture;
+use crate::fixtures::TEST_WINDOW_SIZE;
 use crate::impls::fault_injecting_write_once_space::AmbiguousOnceWriteOnceSpace;
 use crate::impls::fault_injecting_write_once_space::FaultInjectingWriteOnceSpace;
 use crate::impls::latency_wrapper::LatencyWrapper;
@@ -64,8 +65,8 @@ impl ConformanceFixture for InMemoryWriteOnceSpaceFixture {
 /// In-memory storage whose writes expire after `ttl`, if set.
 fn in_memory_space(env: &Rc<Simulator>, ttl: Option<Duration>) -> InMemoryWriteOnceSpace {
     match ttl {
-        Some(ttl) => InMemoryWriteOnceSpace::with_ttl(env.clone(), ttl),
-        None => InMemoryWriteOnceSpace::new(),
+        Some(ttl) => InMemoryWriteOnceSpace::with_ttl(env.clone(), ttl, TEST_WINDOW_SIZE),
+        None => InMemoryWriteOnceSpace::new(TEST_WINDOW_SIZE),
     }
 }
 

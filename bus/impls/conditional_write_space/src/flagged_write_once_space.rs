@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::num::NonZeroU64;
 use std::rc::Rc;
 
 use agentbus_api::Environment;
@@ -61,10 +62,17 @@ impl<C: Clone, E> Clone for FlaggedWriteOnceSpace<C, E> {
 impl<C: FencedConditionalWriteSpace + Clone + 'static, E: Environment> WriteOnceSpace
     for FlaggedWriteOnceSpace<C, E>
 {
-    async fn tail(&self, space_id: &str, window_size: u64) -> WriteOnceResult<u64> {
+    fn window_size(&self) -> NonZeroU64 {
         match self {
-            Self::Plain(space) => space.tail(space_id, window_size).await,
-            Self::Fenced(space) => space.tail(space_id, window_size).await,
+            Self::Plain(space) => space.window_size(),
+            Self::Fenced(space) => space.window_size(),
+        }
+    }
+
+    async fn tail(&self, space_id: &str) -> WriteOnceResult<u64> {
+        match self {
+            Self::Plain(space) => space.tail(space_id).await,
+            Self::Fenced(space) => space.tail(space_id).await,
         }
     }
 

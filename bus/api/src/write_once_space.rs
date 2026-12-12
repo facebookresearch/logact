@@ -10,6 +10,8 @@
 //! Defines a trait for an address space where each address can only be written once.
 //! Subsequent writes to the same address return an error.
 
+use std::num::NonZeroU64;
+
 use bytes::Bytes;
 use thiserror::Error;
 
@@ -29,8 +31,6 @@ pub enum WriteOnceError {
     BackendUnavailable(#[source] anyhow::Error),
     #[error("internal error")]
     InternalError(#[source] anyhow::Error),
-    #[error("window_size must be at least 1")]
-    ZeroWindowSize,
 }
 
 /// Result type alias for write-once operations
@@ -68,13 +68,14 @@ pub trait WriteOnceSpace {
         address: u64,
     ) -> impl std::future::Future<Output = WriteOnceResult<Option<Bytes>>>;
 
+    /// The configured bound on the gap between the contiguous tail and the
+    /// highest written address plus one. Writers sharing a space must respect
+    /// this bound.
+    fn window_size(&self) -> NonZeroU64;
+
     /// Returns the contiguous tail: the first unwritten address before which all
-    /// addresses are written. The `window_size` parameter bounds the maximum
-    /// distance between the contiguous tail and the non-contiguous tail (the first
-    /// unwritten address after which all addresses are unwritten). This gives the
-    /// implementation license to only scan the last `window_size` addresses rather
-    /// than the entire address space. `window_size` must be at least 1;
-    /// implementations return [`WriteOnceError::ZeroWindowSize`] otherwise.
+    /// addresses are written. The implementation can limit its scan to the
+    /// last [`Self::window_size`] addresses.
     ///
     /// Expired entries count as unwritten. A window of 1 returns the highest
     /// surviving address plus one, or 0 if none survive; it does not recover an
@@ -84,9 +85,5 @@ pub trait WriteOnceSpace {
     /// This is not strongly consistent / linearizable; it only has to correspond
     /// to an unordered, non-atomic scan of the space that occurs within the
     /// linearization span.
-    fn tail(
-        &self,
-        space_id: &str,
-        window_size: u64,
-    ) -> impl std::future::Future<Output = WriteOnceResult<u64>>;
+    fn tail(&self, space_id: &str) -> impl std::future::Future<Output = WriteOnceResult<u64>>;
 }

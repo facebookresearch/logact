@@ -10,6 +10,7 @@
 //! implementations.
 
 use std::future::Future;
+use std::num::NonZeroU64;
 use std::rc::Rc;
 
 use agentbus_api::AuthorizationError;
@@ -116,9 +117,13 @@ impl<T: AgentBus + 'static> AgentBus for LatencyWrapper<T> {
 }
 
 impl<T: WriteOnceSpace + Clone + 'static> WriteOnceSpace for LatencyWrapper<T> {
-    async fn tail(&self, space_id: &str, window_size: u64) -> WriteOnceResult<u64> {
+    fn window_size(&self) -> NonZeroU64 {
+        self.inner.window_size()
+    }
+
+    async fn tail(&self, space_id: &str) -> WriteOnceResult<u64> {
         let space_id = space_id.to_owned();
-        self.call(async move |space| space.tail(&space_id, window_size).await)
+        self.call(async move |space| space.tail(&space_id).await)
             .await
             .unwrap_or_else(|| Err(WriteOnceError::BackendUnavailable(anyhow!(TIMEOUT_MESSAGE))))
     }
@@ -139,9 +144,13 @@ impl<T: WriteOnceSpace + Clone + 'static> WriteOnceSpace for LatencyWrapper<T> {
 }
 
 impl<T: ConditionalWriteSpace + Clone + 'static> ConditionalWriteSpace for LatencyWrapper<T> {
-    async fn tail(&self, space_id: &str, window_size: u64) -> ConditionalWriteResult<u64> {
+    fn window_size(&self) -> NonZeroU64 {
+        self.inner.window_size()
+    }
+
+    async fn tail(&self, space_id: &str) -> ConditionalWriteResult<u64> {
         let space_id = space_id.to_owned();
-        self.call(async move |space| space.tail(&space_id, window_size).await)
+        self.call(async move |space| space.tail(&space_id).await)
             .await
             .unwrap_or_else(|| {
                 Err(ConditionalWriteError::BackendUnavailable(anyhow!(

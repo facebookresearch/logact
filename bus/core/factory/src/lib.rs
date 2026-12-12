@@ -75,7 +75,7 @@ impl ChanneledAgentBusFactory for CoreAgentBusFactory {
         match backend {
             ParsedBackend::Memory => {
                 let space = ObservableWriteOnceSpace::new(
-                    InMemoryWriteOnceSpace::new(),
+                    InMemoryWriteOnceSpace::new(WindowedSequencer::WINDOW_SIZE),
                     make_metrics()?,
                     logger_factory()?,
                     env.clone(),
@@ -93,7 +93,7 @@ impl ChanneledAgentBusFactory for CoreAgentBusFactory {
             ParsedBackend::Sqlite(path) => {
                 let db = SqliteDb::open(Path::new(&path))?;
                 let space = FlaggedWriteOnceSpace::from_feature_flags(
-                    SqliteConditionalWriteSpace::new(&db)?,
+                    SqliteConditionalWriteSpace::new(&db, WindowedSequencer::WINDOW_SIZE)?,
                     env.clone(),
                 );
                 let space = ObservableWriteOnceSpace::new(

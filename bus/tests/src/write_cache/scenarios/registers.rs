@@ -140,7 +140,7 @@ mod defs {
             .context("the writer fence must name its cache")?;
         assert_eq!(cache_instance.config, Some(fixture.cache_config()));
         assert_eq!(persisted(fixture, space, 0).await?, Some(value));
-        assert_eq!(writer.tail(space, 1).await?, 1);
+        assert_eq!(writer.tail(space).await?, 1);
 
         let uncached_space = "backing only";
         writer
@@ -185,7 +185,7 @@ mod defs {
                 .await?;
             assert_eq!(persisted(fixture, space, 0).await?, None);
             if tail {
-                assert_eq!(reader.tail(space, 1).await?, 1);
+                assert_eq!(reader.tail(space).await?, 1);
             } else {
                 assert_eq!(reader.read(space, 0).await?, Some(value.clone()));
             }
@@ -273,7 +273,7 @@ mod defs {
             successor.read(space, 0).await,
             Err(WriteOnceError::InternalError(_))
         ));
-        assert!(successor.tail(space, 1).await.is_err());
+        assert!(successor.tail(space).await.is_err());
         assert!(matches!(
             successor.write(space, 0, Bytes::new()).await,
             Err(WriteOnceError::BackendUnavailable(_))

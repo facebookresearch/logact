@@ -12,6 +12,8 @@
 //! earlier version at that address. Versions are opaque: callers compare them
 //! only for equality.
 
+use std::num::NonZeroU64;
+
 use bytes::Bytes;
 use thiserror::Error;
 
@@ -25,8 +27,6 @@ pub enum ConditionalWriteError {
     BackendUnavailable(#[source] anyhow::Error),
     #[error("internal error")]
     InternalError(#[source] anyhow::Error),
-    #[error("window_size must be at least 1")]
-    ZeroWindowSize,
 }
 
 pub type ConditionalWriteResult<T> = std::result::Result<T, ConditionalWriteError>;
@@ -67,13 +67,15 @@ pub trait ConditionalWriteSpace {
         address: u64,
     ) -> impl std::future::Future<Output = ConditionalWriteResult<Option<VersionedValue>>>;
 
+    /// The configured bound on the gap between the contiguous tail and the
+    /// highest written address plus one. Writers sharing a space must respect
+    /// this bound.
+    fn window_size(&self) -> NonZeroU64;
+
     /// Return the contiguous tail, as in [`WriteOnceSpace::tail`](crate::WriteOnceSpace::tail).
-    ///
-    /// Returns [`ConditionalWriteError::ZeroWindowSize`] for a zero window.
     fn tail(
         &self,
         space_id: &str,
-        window_size: u64,
     ) -> impl std::future::Future<Output = ConditionalWriteResult<u64>>;
 }
 

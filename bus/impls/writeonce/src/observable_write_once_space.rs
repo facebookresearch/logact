@@ -7,6 +7,7 @@
 
 //! ObservableWriteOnceSpace: metrics instrumentation for WriteOnceSpace backends.
 
+use std::num::NonZeroU64;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -100,7 +101,6 @@ fn write_once_error_code(err: &WriteOnceError) -> &'static str {
         WriteOnceError::Timeout(_) => "Timeout",
         WriteOnceError::BackendUnavailable(_) => "BackendUnavailable",
         WriteOnceError::InternalError(_) => "InternalError",
-        WriteOnceError::ZeroWindowSize => "ZeroWindowSize",
     }
 }
 
@@ -127,13 +127,17 @@ fn add_write_result(row: LogRow, result: &WriteOnceResult<()>) -> LogRow {
 }
 
 impl<W: WriteOnceSpace, E: Environment> WriteOnceSpace for ObservableWriteOnceSpace<W, E> {
-    async fn tail(&self, space_id: &str, window_size: u64) -> WriteOnceResult<u64> {
+    fn window_size(&self) -> NonZeroU64 {
+        self.inner.window_size()
+    }
+
+    async fn tail(&self, space_id: &str) -> WriteOnceResult<u64> {
         let logger = self.logger.clone();
         self.metrics
             .record_counter(&self.metric_key("tail", "num_calls"), 1, NO_TAGS);
         let start = self.monotonic_time();
 
-        let result = self.inner.tail(space_id, window_size).await;
+        let result = self.inner.tail(space_id).await;
 
         let elapsed = self.elapsed(start);
         record_latency(
@@ -146,7 +150,7 @@ impl<W: WriteOnceSpace, E: Environment> WriteOnceSpace for ObservableWriteOnceSp
                 .record_counter(&self.metric_key("tail", "num_errors"), 1, NO_TAGS);
         }
 
-        let row = LogRow::default().add_i64_field("window_size", window_size as i64);
+        let row = LogRow::default().add_i64_field("window_size", self.window_size().get() as i64);
         let row = add_tail_result(self.base_row(row, "tail", space_id, elapsed), &result);
         logger.log_row(row);
 
@@ -183,8 +187,7 @@ impl<W: WriteOnceSpace, E: Environment> WriteOnceSpace for ObservableWriteOnceSp
                 WriteOnceError::AmbiguousWrite(_)
                 | WriteOnceError::Timeout(_)
                 | WriteOnceError::BackendUnavailable(_)
-                | WriteOnceError::InternalError(_)
-                | WriteOnceError::ZeroWindowSize,
+                | WriteOnceError::InternalError(_),
             ) => {
                 self.metrics
                     .record_counter(&self.metric_key("write", "num_errors"), 1, NO_TAGS);
@@ -277,7 +280,7 @@ mod tests {
                 let logger = Rc::new(InMemoryLogger::new());
                 let environment = Rc::new(RealEnvironment::new());
                 let backing = ObservableWriteOnceSpace::new(
-                    InMemoryWriteOnceSpace::new(),
+                    InMemoryWriteOnceSpace::new(NonZeroU64::new(10).unwrap()),
                     metrics.clone(),
                     logger.clone(),
                     environment.clone(),
@@ -303,7 +306,7 @@ mod tests {
                     );
                     assert_eq!(space.read("space", 1).await.unwrap(), None);
                 }
-                assert_eq!(space.tail("space", 10).await.unwrap(), 1);
+                assert_eq!(space.tail("space").await.unwrap(), 1);
                 assert!(matches!(
                     space.write("space", 0, Bytes::from_static(b"other")).await,
                     Err(WriteOnceError::AddressAlreadyExists(0))
@@ -393,7 +396,7 @@ mod tests {
             let logger = Rc::new(InMemoryLogger::new());
             let environment = Rc::new(RealEnvironment::new());
             let mut space = ObservableWriteOnceSpace::new(
-                InMemoryWriteOnceSpace::new(),
+                InMemoryWriteOnceSpace::new(NonZeroU64::new(10).unwrap()),
                 metrics.clone(),
                 logger.clone(),
                 environment,
@@ -428,7 +431,7 @@ mod tests {
             assert_eq!(metrics.counter("read.write_once_space.num_calls"), 2);
             assert_eq!(metrics.counter("read.write_once_space.num_misses"), 1);
 
-            assert_eq!(space.tail("space", 10).await.unwrap(), 1);
+            assert_eq!(space.tail("space").await.unwrap(), 1);
             assert_eq!(metrics.counter("tail.write_once_space.num_calls"), 1);
             assert_eq!(
                 metrics.histogram("tail.write_once_space.latency_us").len(),
