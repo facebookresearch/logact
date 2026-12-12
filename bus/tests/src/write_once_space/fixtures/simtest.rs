@@ -163,6 +163,7 @@ impl ConformanceFixture for SpaceProductionShape {
         RetryingWriteOnceSpace<
             FlaggedWriteOnceSpace<
                 <InMemoryConditionalWriteSpaceFixture as ConformanceFixture>::Impl,
+                Simulator,
             >,
             Simulator,
         >,

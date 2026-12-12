@@ -11,9 +11,12 @@ use agentbus_api::Environment;
 use agentbus_api::FencedConditionalWriteSpace;
 use agentbus_api::WriteOnceResult;
 use agentbus_api::WriteOnceSpace;
+use agentbus_write_cache::InMemoryWriteCache;
+use anyhow::bail;
 use bytes::Bytes;
 
 use crate::FencedWriteOnceSpace;
+use crate::ViewFactory;
 use crate::WriteOnceSpaceAdapter;
 
 /// The write-once space over `C` that the `enable_fenced_write_once_space`
@@ -22,22 +25,31 @@ use crate::WriteOnceSpaceAdapter;
 ///
 /// TODO: remove once the flag is on everywhere, and construct
 /// [`FencedWriteOnceSpace`] directly.
-pub enum FlaggedWriteOnceSpace<C> {
+pub enum FlaggedWriteOnceSpace<C, E> {
     Plain(WriteOnceSpaceAdapter<C>),
-    Fenced(FencedWriteOnceSpace<C>),
+    Fenced(FencedWriteOnceSpace<C, InMemoryWriteCache<C>, E>),
 }
 
-impl<C> FlaggedWriteOnceSpace<C> {
-    pub fn from_feature_flags<E: Environment>(inner: C, environment: Rc<E>) -> Self {
+impl<C: Clone + 'static, E: Environment + 'static> FlaggedWriteOnceSpace<C, E> {
+    pub fn from_feature_flags(inner: C, environment: Rc<E>) -> Self {
         if environment.feature_flags().enable_fenced_write_once_space {
-            Self::Fenced(FencedWriteOnceSpace::new(inner))
+            Self::Fenced(FencedWriteOnceSpace::new(
+                inner,
+                ViewFactory::new(
+                    |_| {
+                        bail!("cache-backed fences are unsupported by the default write-once space")
+                    },
+                    |_| None,
+                ),
+                environment,
+            ))
         } else {
             Self::Plain(WriteOnceSpaceAdapter::new(inner))
         }
     }
 }
 
-impl<C: Clone> Clone for FlaggedWriteOnceSpace<C> {
+impl<C: Clone, E> Clone for FlaggedWriteOnceSpace<C, E> {
     fn clone(&self) -> Self {
         match self {
             Self::Plain(space) => Self::Plain(space.clone()),
@@ -46,7 +58,9 @@ impl<C: Clone> Clone for FlaggedWriteOnceSpace<C> {
     }
 }
 
-impl<C: FencedConditionalWriteSpace + Clone + 'static> WriteOnceSpace for FlaggedWriteOnceSpace<C> {
+impl<C: FencedConditionalWriteSpace + Clone + 'static, E: Environment> WriteOnceSpace
+    for FlaggedWriteOnceSpace<C, E>
+{
     async fn tail(&self, space_id: &str, window_size: u64) -> WriteOnceResult<u64> {
         match self {
             Self::Plain(space) => space.tail(space_id, window_size).await,

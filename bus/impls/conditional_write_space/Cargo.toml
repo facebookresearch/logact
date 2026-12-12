@@ -10,11 +10,14 @@ license = "MIT"
 
 [dependencies]
 agentbus_api = { version = "0.1.0", path = "../../api" }
+agentbus_write_cache = { version = "0.1.0", path = "../write_cache" }
 anyhow = "1.0.105"
 bytes = { version = "1.12.2", features = ["serde"] }
 futures-intrusive = "0.5.0"
 lru = { version = "0.19.0", default-features = false }
+prost = { version = "0.14.6", default-features = false }
 rand = "0.10.3"
+tracing = { version = "0.1.44", features = ["attributes", "valuable"] }
 writer_fence_proto-rust = { package = "agent_bus_proto-rust", path = "../../proto" }
 
 [dev-dependencies]

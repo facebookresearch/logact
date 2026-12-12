@@ -14,6 +14,7 @@ mod write_once_space_adapter;
 
 pub use fenced_write_once_space::FencedWriteOnceSpace;
 pub use fenced_write_once_space::MAX_ATTEMPTS;
+pub use fenced_write_once_space::ViewFactory;
 pub use flagged_write_once_space::FlaggedWriteOnceSpace;
 pub use in_memory_conditional_write_space::InMemoryConditionalWriteSpace;
 pub use write_once_space_adapter::WriteOnceSpaceAdapter;

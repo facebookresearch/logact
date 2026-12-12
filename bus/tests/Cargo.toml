@@ -37,6 +37,7 @@ conformance_macros = { version = "0.1.0", path = "../testing/conformance_macros"
 fbinit = { version = "0.2.0", git = "https://github.com/facebookexperimental/rust-shed.git", branch = "main" }
 futures = { version = "0.3.34", features = ["async-await", "compat"] }
 paste = "1.0.14"
+prost = { version = "0.14.6", default-features = false }
 rand = "0.10.3"
 tempfile = "3.27.0"
 thiserror = "2.0.21"

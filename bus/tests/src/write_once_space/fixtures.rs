@@ -15,7 +15,10 @@ use agentbus_api::RetryConfig;
 use agentbus_api::WriteOnceSpace;
 use agentbus_conditional_write_space::FencedWriteOnceSpace;
 use agentbus_conditional_write_space::FlaggedWriteOnceSpace;
+use agentbus_conditional_write_space::ViewFactory;
 use agentbus_conditional_write_space::WriteOnceSpaceAdapter;
+use agentbus_write_cache::InMemoryWriteCache;
+use agentbus_write_cache::InMemoryWriteCacheStorage;
 use agentbus_writeonce::RetryingWriteOnceSpace;
 use anyhow::Result;
 use conformance::ConformanceFixture;
@@ -26,6 +29,7 @@ use crate::conditional_write_space::fixtures::ConditionalWriteSpaceTestFixture;
 use crate::fixtures::IntegrationFixture;
 use crate::fixtures::SimulatorFixture;
 use crate::simulator::Simulator;
+use crate::write_cache::fixtures::in_memory_cache_factory;
 
 /// The `WriteOnceSpace`-specific view of a fixture: a `ConformanceFixture` whose
 /// `Impl` is a `WriteOnceSpace`. Backends implement `ConformanceFixture`; the
@@ -95,6 +99,9 @@ where
 
 pub mod simtest;
 
+type RetryingFencedSpace<C, E> =
+    RetryingWriteOnceSpace<FencedWriteOnceSpace<C, InMemoryWriteCache<C>, E>, E>;
+
 /// Runs the write-once conformance contract against a fenced writer.
 pub struct FencedWriteOnceSpaceFixture<F> {
     inner: F,
@@ -106,7 +113,7 @@ where
     F: ConditionalWriteSpaceTestFixture<Impl: FencedConditionalWriteSpace>,
 {
     type Env = F::Env;
-    type Impl = RetryingWriteOnceSpace<FencedWriteOnceSpace<F::Impl>, F::Env>;
+    type Impl = RetryingFencedSpace<F::Impl, F::Env>;
 
     fn get_env(&self) -> Rc<Self::Env> {
         self.inner.get_env()
@@ -114,8 +121,15 @@ where
 
     fn create_impl(&self) -> Self::Impl {
         let env = self.inner.get_env();
+        let inner = self.inner.create_impl();
+        let cache_factory =
+            in_memory_cache_factory(inner.clone(), InMemoryWriteCacheStorage::new(env.clone()));
         RetryingWriteOnceSpace::new(
-            FencedWriteOnceSpace::new(self.inner.create_impl()),
+            FencedWriteOnceSpace::new(
+                inner,
+                ViewFactory::new(cache_factory, |_| None),
+                env.clone(),
+            ),
             env,
             self.retry,
         )
@@ -166,24 +180,31 @@ where
     F: ConditionalWriteSpaceTestFixture<Impl: FencedConditionalWriteSpace>,
 {
     type Env = F::Env;
-    type Impl = RetryingWriteOnceSpace<FlaggedWriteOnceSpace<F::Impl>, F::Env>;
+    type Impl = RetryingWriteOnceSpace<FlaggedWriteOnceSpace<F::Impl, F::Env>, F::Env>;
 
     fn get_env(&self) -> Rc<Self::Env> {
         self.inner.get_env()
     }
 
     fn create_impl(&self) -> Self::Impl {
+        let env = self.inner.get_env();
         let inner = self.inner.create_impl();
         let space = if self
             .created
             .replace(self.created.get() + 1)
             .is_multiple_of(2)
         {
-            FlaggedWriteOnceSpace::Fenced(FencedWriteOnceSpace::new(inner))
+            let cache_factory =
+                in_memory_cache_factory(inner.clone(), InMemoryWriteCacheStorage::new(env.clone()));
+            FlaggedWriteOnceSpace::Fenced(FencedWriteOnceSpace::new(
+                inner,
+                ViewFactory::new(cache_factory, |_| None),
+                env.clone(),
+            ))
         } else {
             FlaggedWriteOnceSpace::Plain(WriteOnceSpaceAdapter::new(inner))
         };
-        RetryingWriteOnceSpace::new(space, self.inner.get_env(), self.retry)
+        RetryingWriteOnceSpace::new(space, env, self.retry)
     }
 }
 

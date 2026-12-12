@@ -7,7 +7,9 @@
 
 #[conformance_macros::scenarios(write_cache_registers_list)]
 mod defs {
+    use std::cell::RefCell;
     use std::collections::BTreeMap;
+    use std::rc::Rc;
     use std::time::Duration;
 
     use agentbus_api::ConditionalWriteSpace;
@@ -17,15 +19,279 @@ mod defs {
     use agentbus_api::WriteCache;
     use agentbus_api::WriteCacheError;
     use agentbus_api::WriteCacheId;
+    use agentbus_api::WriteCacheResult;
+    use agentbus_api::WriteOnceError;
+    use agentbus_api::WriteOnceSpace;
+    use agentbus_conditional_write_space::FencedWriteOnceSpace;
+    use agentbus_conditional_write_space::ViewFactory;
+    use agentbus_conditional_write_space::storage_proto::CacheConfig;
+    use agentbus_conditional_write_space::storage_proto::CacheInstance;
+    use agentbus_conditional_write_space::storage_proto::ViewConfig;
     use agentbus_simulator::Simulator;
     use anyhow::Context;
     use anyhow::Result;
+    use anyhow::anyhow;
     use bytes::Bytes;
     use conformance::ConformanceFixture;
     use futures::FutureExt;
+    use futures::future::LocalBoxFuture;
     use futures::future::join_all;
+    use prost::Message as _;
 
     use crate::write_cache::fixtures::WriteCacheTestFixture;
+
+    type Hook = Rc<RefCell<Option<LocalBoxFuture<'static, ()>>>>;
+
+    fn cache_fence_value(fixture: &impl WriteCacheTestFixture, id: &WriteCacheId) -> Bytes {
+        Bytes::from(
+            ViewConfig {
+                cache_instance: Some(CacheInstance {
+                    id: id.0.clone(),
+                    config: Some(fixture.cache_config()),
+                }),
+            }
+            .encode_to_vec(),
+        )
+    }
+
+    struct ExistingCacheInstances<W> {
+        cache: W,
+        competing_takeover: Option<Hook>,
+    }
+
+    fn existing_view_factory<W: WriteCache + Clone + 'static>(
+        cache: W,
+        expected: CacheConfig,
+    ) -> ViewFactory<ExistingCacheInstances<W>> {
+        ViewFactory::new(
+            move |cache_config| {
+                assert_eq!(cache_config, &expected);
+                Ok(ExistingCacheInstances {
+                    cache: cache.clone(),
+                    competing_takeover: None,
+                })
+            },
+            |_| None,
+        )
+    }
+
+    impl<W: WriteCache> WriteCache for ExistingCacheInstances<W> {
+        async fn create(&self) -> WriteCacheResult<WriteCacheId> {
+            panic!("write-through takeover must not create a cache instance");
+        }
+
+        async fn write(
+            &mut self,
+            id: &WriteCacheId,
+            target: &FencedSpaceId,
+            address: u64,
+            value: Bytes,
+        ) -> WriteCacheResult<()> {
+            self.cache.write(id, target, address, value).await
+        }
+
+        async fn flush(&self, id: &WriteCacheId, seal: bool) -> WriteCacheResult<()> {
+            let competing_takeover = self
+                .competing_takeover
+                .as_ref()
+                .and_then(|hook| hook.borrow_mut().take());
+            if let Some(competing_takeover) = competing_takeover {
+                assert!(seal);
+                competing_takeover.await;
+                return Err(WriteCacheError::AlreadyFenced(anyhow!(
+                    "competing takeover"
+                )));
+            }
+            self.cache.flush(id, seal).await
+        }
+
+        async fn delete(&self, id: &WriteCacheId) -> WriteCacheResult<()> {
+            self.cache.delete(id).await
+        }
+    }
+
+    #[scenario]
+    pub async fn run_takeover_installs_successor_cache<F: WriteCacheTestFixture>(
+        fixture: &F,
+    ) -> Result<()>
+    where
+        <F::Backing as ConformanceFixture>::Impl: 'static,
+    {
+        let space = "cache instance on takeover";
+        let backing = fixture.backing().create_impl();
+        let cache = fixture.create_impl();
+        let cache_config = fixture.cache_config();
+        let mut writer = FencedWriteOnceSpace::new(
+            backing.clone(),
+            ViewFactory::new(
+                move |_| Ok(cache.clone()),
+                move |space_id| (space_id == space).then(|| cache_config.clone()),
+            ),
+            fixture.get_env(),
+        );
+        let value = Bytes::from("backing write");
+        writer.write(space, 0, value.clone()).await?;
+        let fence = backing
+            .read_fence(space)
+            .await?
+            .context("missing writer fence")?;
+        let cache_instance = ViewConfig::decode(fence.value.as_ref())?
+            .cache_instance
+            .context("the writer fence must name its cache")?;
+        assert_eq!(cache_instance.config, Some(fixture.cache_config()));
+        assert_eq!(persisted(fixture, space, 0).await?, Some(value));
+        assert_eq!(writer.tail(space, 1).await?, 1);
+
+        let uncached_space = "backing only";
+        writer
+            .write(uncached_space, 0, Bytes::from("uncached"))
+            .await?;
+        let fence = backing
+            .read_fence(uncached_space)
+            .await?
+            .context("missing backing-only writer fence")?;
+        assert!(
+            ViewConfig::decode(fence.value.as_ref())?
+                .cache_instance
+                .is_none()
+        );
+        Ok(())
+    }
+
+    #[scenario]
+    pub async fn run_write_through_drains_predecessor_cache<F: WriteCacheTestFixture>(
+        fixture: &F,
+    ) -> Result<()> {
+        let space = "recover a cache on takeover";
+        let mut cache = fixture.create_impl();
+        let predecessor = cache.create().await?;
+        let mut backing = fixture.backing().create_impl();
+        let old = backing
+            .write_fence(space, None, cache_fence_value(fixture, &predecessor))
+            .await?
+            .context("failed to install the predecessor's fence")?;
+        let target = FencedSpaceId {
+            space_id: space.to_owned(),
+            fence_version: old.version.clone(),
+        };
+        let mut successor = FencedWriteOnceSpace::new(
+            backing.clone(),
+            existing_view_factory(fixture.create_impl(), fixture.cache_config()),
+            fixture.get_env(),
+        );
+        let pending = Bytes::from("pending before takeover");
+        cache
+            .write(&predecessor, &target, 0, pending.clone())
+            .await?;
+        assert_eq!(persisted(fixture, space, 0).await?, None);
+
+        let write_through = Bytes::from("write through");
+        successor.write(space, 1, write_through.clone()).await?;
+        assert_eq!(persisted(fixture, space, 0).await?, Some(pending));
+        assert_eq!(persisted(fixture, space, 1).await?, Some(write_through));
+        let new = backing
+            .read_fence(space)
+            .await?
+            .context("no successor fence")?;
+        assert_ne!(new.version, old.version);
+        assert!(new.value.is_empty());
+        assert!(matches!(
+            cache.write(&predecessor, &target, 2, Bytes::new()).await,
+            Err(WriteCacheError::Sealed | WriteCacheError::NotFound)
+        ));
+        Ok(())
+    }
+
+    #[scenario]
+    pub async fn run_write_through_keeps_fence_if_predecessor_is_missing<
+        F: WriteCacheTestFixture,
+    >(
+        fixture: &F,
+    ) -> Result<()> {
+        let space = "lost predecessor";
+        let mut backing = fixture.backing().create_impl();
+        let lost = WriteCacheId::random(&*fixture.get_env());
+        let old = backing
+            .write_fence(space, None, cache_fence_value(fixture, &lost))
+            .await?
+            .context("failed to install the predecessor's fence")?;
+        let mut successor = FencedWriteOnceSpace::new(
+            backing.clone(),
+            existing_view_factory(fixture.create_impl(), fixture.cache_config()),
+            fixture.get_env(),
+        );
+
+        assert!(matches!(
+            successor.write(space, 0, Bytes::new()).await,
+            Err(WriteOnceError::BackendUnavailable(_))
+        ));
+        assert_eq!(backing.read_fence(space).await?, Some(old));
+        assert_eq!(persisted(fixture, space, 0).await?, None);
+        Ok(())
+    }
+
+    #[scenario]
+    pub async fn run_write_retries_after_losing_takeover<F: WriteCacheTestFixture>(
+        fixture: &F,
+    ) -> Result<()>
+    where
+        <F::Backing as ConformanceFixture>::Impl: 'static,
+    {
+        let space = "contested takeover";
+        let mut backing = fixture.backing().create_impl();
+        let mut cache = fixture.create_impl();
+        let predecessor = cache.create().await?;
+        let fence = backing
+            .write_fence(space, None, cache_fence_value(fixture, &predecessor))
+            .await?
+            .context("failed to install the predecessor's fence")?;
+        let target = FencedSpaceId {
+            space_id: space.to_owned(),
+            fence_version: fence.version,
+        };
+        cache
+            .write(&predecessor, &target, 0, Bytes::from("cached"))
+            .await?;
+
+        let mut competitor = FencedWriteOnceSpace::new(
+            backing.clone(),
+            existing_view_factory(cache.clone(), fixture.cache_config()),
+            fixture.get_env(),
+        );
+        let hook: Hook = Rc::new(RefCell::new(Some(Box::pin(async move {
+            competitor
+                .write(space, 1, Bytes::from("winner"))
+                .await
+                .expect("competing writer takes over");
+        }))));
+        let mut writer = FencedWriteOnceSpace::new(
+            backing,
+            ViewFactory::new(
+                move |_| {
+                    Ok(ExistingCacheInstances {
+                        cache: cache.clone(),
+                        competing_takeover: Some(hook.clone()),
+                    })
+                },
+                |_| None,
+            ),
+            fixture.get_env(),
+        );
+        writer.write(space, 2, Bytes::from("retried")).await?;
+        assert_eq!(
+            persisted(fixture, space, 0).await?,
+            Some(Bytes::from("cached"))
+        );
+        assert_eq!(
+            persisted(fixture, space, 1).await?,
+            Some(Bytes::from("winner"))
+        );
+        assert_eq!(
+            persisted(fixture, space, 2).await?,
+            Some(Bytes::from("retried"))
+        );
+        Ok(())
+    }
 
     /// Takes `space_id`'s fence in the fixture's backing, replacing any
     /// holder, and returns the space under the new fence.
