@@ -10,19 +10,27 @@ mod defs {
     use std::cell::Cell;
     use std::cell::RefCell;
     use std::collections::BTreeMap;
+    use std::num::NonZeroU64;
     use std::rc::Rc;
     use std::time::Duration;
 
     use agentbus_api::Clock;
     use agentbus_api::ConditionalWriteError;
+    use agentbus_api::ConditionalWriteResult;
     use agentbus_api::ConditionalWriteSpace;
     use agentbus_api::Environment;
+    use agentbus_api::FenceVersion;
     use agentbus_api::FencedConditionalWriteSpace;
     use agentbus_api::FencedSpaceId;
+    use agentbus_api::FencedWriteOutcome;
+    use agentbus_api::Tail;
+    use agentbus_api::Version;
+    use agentbus_api::VersionedValue;
     use agentbus_api::WriteCache;
     use agentbus_api::WriteCacheError;
     use agentbus_api::WriteCacheId;
     use agentbus_api::WriteCacheResult;
+    use agentbus_api::WriteFence;
     use agentbus_api::WriteOnceError;
     use agentbus_api::WriteOnceSpace;
     use agentbus_conditional_write_space::FencedWriteOnceSpace;
@@ -402,6 +410,101 @@ mod defs {
         );
         assert_eq!(writer.read(space, 3).await?, None);
         assert!(flushes.get() > before, "a read at the window must flush");
+        Ok(())
+    }
+
+    #[derive(Clone)]
+    struct CountFenceReads<B> {
+        backing: B,
+        fence_reads: Rc<Cell<usize>>,
+    }
+
+    impl<B: ConditionalWriteSpace> ConditionalWriteSpace for CountFenceReads<B> {
+        fn window_size(&self) -> NonZeroU64 {
+            self.backing.window_size()
+        }
+
+        async fn tail(&self, space_id: &str) -> ConditionalWriteResult<Tail> {
+            self.backing.tail(space_id).await
+        }
+
+        async fn write(
+            &mut self,
+            space_id: &str,
+            address: u64,
+            expected_version: Option<Version>,
+            value: Bytes,
+        ) -> ConditionalWriteResult<Option<Version>> {
+            self.backing
+                .write(space_id, address, expected_version, value)
+                .await
+        }
+
+        async fn read(
+            &self,
+            space_id: &str,
+            address: u64,
+        ) -> ConditionalWriteResult<Option<VersionedValue>> {
+            self.backing.read(space_id, address).await
+        }
+    }
+
+    impl<B: FencedConditionalWriteSpace> FencedConditionalWriteSpace for CountFenceReads<B> {
+        async fn read_fence(&self, space_id: &str) -> ConditionalWriteResult<Option<WriteFence>> {
+            self.fence_reads.set(self.fence_reads.get() + 1);
+            self.backing.read_fence(space_id).await
+        }
+
+        async fn write_fence(
+            &mut self,
+            space_id: &str,
+            expected_version: Option<FenceVersion>,
+            value: Bytes,
+        ) -> ConditionalWriteResult<Option<WriteFence>> {
+            self.backing
+                .write_fence(space_id, expected_version, value)
+                .await
+        }
+
+        async fn write_fenced(
+            &mut self,
+            space_id: &str,
+            address: u64,
+            expected_version: Option<Version>,
+            value: Bytes,
+            fence_version: &FenceVersion,
+        ) -> ConditionalWriteResult<FencedWriteOutcome> {
+            self.backing
+                .write_fenced(space_id, address, expected_version, value, fence_version)
+                .await
+        }
+    }
+
+    #[scenario]
+    pub async fn run_read_hit_skips_fence_check<F: WriteCacheTestFixture>(fixture: &F) -> Result<()>
+    where
+        <F::Backing as ConformanceFixture>::Impl: 'static,
+    {
+        let space = "read hit skips fence check";
+        let fence_reads = Rc::new(Cell::new(0));
+        let backing = CountFenceReads {
+            backing: fixture.backing().create_impl(),
+            fence_reads: fence_reads.clone(),
+        };
+        let cache = fixture.create_impl();
+        let factory = ViewFactory::new(move |_| Ok(cache.clone()), |_| None);
+        let mut writer = FencedWriteOnceSpace::new(backing, factory, fixture.get_env());
+        writer.write(space, 0, Bytes::from("stored")).await?;
+
+        let before = fence_reads.get();
+        assert_eq!(writer.read(space, 0).await?, Some(Bytes::from("stored")));
+        assert_eq!(fence_reads.get(), before, "a read hit checked the fence");
+        assert_eq!(writer.read(space, 1).await?, None);
+        assert_eq!(
+            fence_reads.get(),
+            before + 1,
+            "a read miss must check the fence"
+        );
         Ok(())
     }
 

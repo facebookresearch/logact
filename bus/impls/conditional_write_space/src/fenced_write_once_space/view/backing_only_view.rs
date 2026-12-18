@@ -54,13 +54,14 @@ impl<C> BackingOnlyViewReader<C> {
 
 impl<C: FencedConditionalWriteSpace> BackingOnlyViewReader<C> {
     pub(super) async fn read(&self, address: u64) -> WriteOnceResult<QueryOutcome<Option<Bytes>>> {
-        let result = self
-            .backing_cws
-            .read(&self.space_id, address)
-            .await
-            .map(|stored| stored.map(|entry| entry.value))
-            .map_err(map_error);
-        self.finish_query(result).await
+        match self.backing_cws.read(&self.space_id, address).await {
+            // Every view writes each address at most once, so a hit holds under any fence.
+            Ok(Some(entry)) => Ok(QueryOutcome::Success(Some(entry.value))),
+            result => {
+                self.finish_query(result.map(|_| None).map_err(map_error))
+                    .await
+            }
+        }
     }
 
     pub(super) async fn tail(&self) -> WriteOnceResult<QueryOutcome<Tail>> {
