@@ -199,7 +199,11 @@ impl<C: FencedConditionalWriteSpace, W: WriteCache> ViewReader<C, W> {
     ) -> Self {
         let backing = BackingOnlyViewReader::new(backing_cws, space_id, view);
         match cache_instance {
-            Some(cache) => Self::CacheBacked(CacheBackedViewReader { backing, cache }),
+            Some(cache) => Self::CacheBacked(CacheBackedViewReader {
+                backing,
+                cache,
+                persisted_tail: 0,
+            }),
             None => Self::BackingOnly(backing),
         }
     }

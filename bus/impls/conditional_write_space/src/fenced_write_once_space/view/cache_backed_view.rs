@@ -36,6 +36,9 @@ use super::backing_only_view::BackingOnlyViewWriter;
 pub(in super::super) struct CacheBackedViewReader<C, W> {
     pub(super) backing: BackingOnlyViewReader<C>,
     pub(super) cache: Rc<CacheInstance<W>>,
+    /// Every address below this was in backing storage when this view's
+    /// writer took over, so its cache cannot hold them. Zero without a writer.
+    pub(super) persisted_tail: u64,
 }
 
 impl<C, W> Clone for CacheBackedViewReader<C, W> {
@@ -43,12 +46,16 @@ impl<C, W> Clone for CacheBackedViewReader<C, W> {
         Self {
             backing: self.backing.clone(),
             cache: self.cache.clone(),
+            persisted_tail: self.persisted_tail,
         }
     }
 }
 
 impl<C: FencedConditionalWriteSpace, W: WriteCache> CacheBackedViewReader<C, W> {
     pub(super) async fn read(&self, address: u64) -> WriteOnceResult<QueryOutcome<Option<Bytes>>> {
+        if address < self.persisted_tail {
+            return self.backing.read(address).await;
+        }
         let flush = self.flush().await;
         let result = self.backing.read(address).await?;
         // A flush can fail on a different address. A backing hit is still
@@ -116,7 +123,7 @@ impl<C: FencedConditionalWriteSpace + Clone, W: WriteCache, E: Environment>
     CacheBackedViewWriter<C, W, E>
 {
     pub(super) async fn new(
-        reader: CacheBackedViewReader<C, W>,
+        mut reader: CacheBackedViewReader<C, W>,
         environment: Rc<E>,
     ) -> WriteOnceResult<Self> {
         let backing = &reader.backing;
@@ -125,8 +132,9 @@ impl<C: FencedConditionalWriteSpace + Clone, W: WriteCache, E: Environment>
             .tail(&backing.space_id)
             .await
             .map_err(map_error)?;
+        reader.persisted_tail = tail.contiguous_tail;
         let window_state = Rc::new(RefCell::new(WriteWindowState {
-            window_size: backing.backing_cws.window_size(),
+            window_size: reader.backing.backing_cws.window_size(),
             window_start: tail.contiguous_tail,
             slots: tail
                 .written_after_tail

@@ -347,6 +347,65 @@ mod defs {
     }
 
     #[scenario]
+    pub async fn run_writer_reads_below_takeover_tail_skip_flush<F: WriteCacheTestFixture>(
+        fixture: &F,
+    ) -> Result<()>
+    where
+        <F::Backing as ConformanceFixture>::Impl: 'static,
+    {
+        let space = "read below takeover tail";
+        let mut backing = fixture.backing().create_impl();
+        for address in 0..2 {
+            backing
+                .write(
+                    space,
+                    address,
+                    None,
+                    Bytes::from(format!("stored {address}")),
+                )
+                .await?
+                .context("failed to store the backing value")?;
+        }
+        let flushes = Rc::new(Cell::new(0));
+        let cache = fixture.create_impl();
+        let config = fixture.cache_config();
+        let factory = {
+            let flushes = flushes.clone();
+            ViewFactory::new(
+                move |_| {
+                    let flushes = flushes.clone();
+                    Ok(CacheWithFlushHook {
+                        cache: cache.clone(),
+                        before_flush: Rc::new(move || {
+                            flushes.set(flushes.get() + 1);
+                            Box::pin(async { Ok(()) })
+                        }),
+                    })
+                },
+                move |_| Some(config.clone()),
+            )
+        };
+        let mut writer = FencedWriteOnceSpace::new(backing, factory, fixture.get_env());
+        writer.write(space, 2, Bytes::from("cached")).await?;
+
+        let before = flushes.get();
+        for address in 0..2 {
+            assert_eq!(
+                writer.read(space, address).await?,
+                Some(Bytes::from(format!("stored {address}")))
+            );
+        }
+        assert_eq!(
+            flushes.get(),
+            before,
+            "reads below the takeover tail flushed"
+        );
+        assert_eq!(writer.read(space, 3).await?, None);
+        assert!(flushes.get() > before, "a read at the window must flush");
+        Ok(())
+    }
+
+    #[scenario]
     pub async fn run_write_through_drains_predecessor_cache<F: WriteCacheTestFixture>(
         fixture: &F,
     ) -> Result<()>
