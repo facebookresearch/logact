@@ -12,4 +12,4 @@ license = "MIT"
 agent_bus_proto-rust = { path = "../../proto" }
 agentbus_api = { version = "0.1.0", path = "../../api" }
 anyhow = "1.0.105"
-tracing = { version = "0.1.44", features = ["attributes", "valuable"] }
+tracing = { version = "0.1.45", features = ["attributes", "valuable"] }

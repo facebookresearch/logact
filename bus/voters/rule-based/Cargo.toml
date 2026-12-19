@@ -16,7 +16,7 @@ prost-types = { version = "0.14.4", features = ["std"], default-features = false
 regex = "1.13.2"
 rule-based-voter-proto-rust = { path = "proto" }
 thiserror = "2.0.21"
-tracing = { version = "0.1.44", features = ["attributes", "valuable"] }
+tracing = { version = "0.1.45", features = ["attributes", "valuable"] }
 
 [dev-dependencies]
 tokio = { version = "1.54.2", features = ["full", "test-util", "tracing"] }

@@ -19,7 +19,7 @@ logact_commit_service_policy_proto-rust = { path = "../../proto" }
 lru = { version = "0.19.2", default-features = false }
 prost = { version = "0.14.6", default-features = false }
 thiserror = "2.0.21"
-tracing = { version = "0.1.44", features = ["attributes", "valuable"] }
+tracing = { version = "0.1.45", features = ["attributes", "valuable"] }
 
 [dev-dependencies]
 futures = { version = "0.3.34", features = ["async-await", "compat"] }

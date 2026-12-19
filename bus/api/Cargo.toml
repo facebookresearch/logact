@@ -25,7 +25,7 @@ rand = "0.10.3"
 serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["full", "test-util", "tracing"] }
-tracing = { version = "0.1.44", features = ["attributes", "valuable"] }
+tracing = { version = "0.1.45", features = ["attributes", "valuable"] }
 
 [dev-dependencies]
 agentbus_simulator = { version = "0.1.0", path = "../simulator" }

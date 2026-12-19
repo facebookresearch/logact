@@ -18,5 +18,5 @@ futures-intrusive = "0.5.0"
 lru = { version = "0.19.2", default-features = false }
 prost = { version = "0.14.6", default-features = false }
 rand = "0.10.3"
-tracing = { version = "0.1.44", features = ["attributes", "valuable"] }
+tracing = { version = "0.1.45", features = ["attributes", "valuable"] }
 writer_fence_proto-rust = { package = "agent_bus_proto-rust", path = "../../proto" }
