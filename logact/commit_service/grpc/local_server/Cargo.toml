@@ -31,7 +31,7 @@ logact_commit_service_sqlite_storage = { version = "0.1.0", path = "../../impls/
 logact_private_fs = { version = "0.1.0", path = "../../local_fs" }
 tokio = { version = "1.54.2", features = ["full", "test-util", "tracing"] }
 tokio-stream = { version = "0.1.19", features = ["fs", "io-util", "net", "signal", "sync", "time"] }
-tonic = { version = "0.14.9", features = ["codegen", "gzip", "tls-native-roots", "tls-ring", "tls-webpki-roots", "transport"] }
+tonic = { version = "0.14.11", features = ["codegen", "gzip", "tls-native-roots", "tls-ring", "tls-webpki-roots", "transport"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

@@ -43,7 +43,7 @@ rand = "0.10.3"
 rule-based-voter-proto-rust = { path = "../../../bus/voters/rule-based/proto" }
 tempfile = "3.27.0"
 tokio = { version = "1.54.2", features = ["full", "test-util", "tracing"] }
-tonic = { version = "0.14.9", features = ["codegen", "gzip", "tls-native-roots", "tls-ring", "tls-webpki-roots", "transport"] }
+tonic = { version = "0.14.11", features = ["codegen", "gzip", "tls-native-roots", "tls-ring", "tls-webpki-roots", "transport"] }
 
 [dev-dependencies]
 agentbus_simple = { version = "0.1.0", path = "../../../bus/impls/simple" }
