@@ -27,26 +27,33 @@ mod defs {
 
     const DEFAULT_SPACE: &str = "default";
 
-    /// Writes `value`, which should win `address`, resolving an `AmbiguousWrite`
-    /// by reading the address back.
+    /// Writes `value`, which should win `address`. Reads back ambiguous writes
+    /// and retries with the same bytes if the address is still empty.
     async fn write_to_win<W: WriteOnceSpace>(
         space: &mut W,
         space_id: &str,
         address: u64,
         value: &'static str,
     ) -> Result<()> {
-        match space.write(space_id, address, Bytes::from(value)).await {
-            Ok(()) => Ok(()),
-            Err(WriteOnceError::AmbiguousWrite(_)) => {
-                let stored = space.read(space_id, address).await?;
-                ensure!(
-                    stored == Some(Bytes::from(value)),
-                    "another write won address {address}"
-                );
-                Ok(())
+        const MAX_ATTEMPTS: usize = 10;
+        let value = Bytes::from(value);
+        for attempt in 0..MAX_ATTEMPTS {
+            let already_exists = match space.write(space_id, address, value.clone()).await {
+                Ok(()) => return Ok(()),
+                Err(WriteOnceError::AmbiguousWrite(_)) => false,
+                Err(WriteOnceError::AddressAlreadyExists(_)) if attempt > 0 => true,
+                Err(error) => return Err(error.into()),
+            };
+            match space.read(space_id, address).await? {
+                Some(stored) => {
+                    ensure!(stored == value, "another write won address {address}");
+                    return Ok(());
+                }
+                None if already_exists => bail!("address {address} reported occupied but is empty"),
+                None => {}
             }
-            Err(error) => Err(error.into()),
         }
+        bail!("write to address {address} remained ambiguous after {MAX_ATTEMPTS} attempts")
     }
 
     /// Asserts that a write to the already-written `address` lost.
