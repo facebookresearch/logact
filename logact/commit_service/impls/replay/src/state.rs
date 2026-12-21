@@ -119,6 +119,8 @@ impl ReplayState {
 
 #[cfg(test)]
 mod tests {
+    use agent_bus_proto_rust::agent_bus::Abort;
+    use agent_bus_proto_rust::agent_bus::Commit;
     use agent_bus_proto_rust::agent_bus::DeciderPolicy;
     use agent_bus_proto_rust::agent_bus::Header;
     use agent_bus_proto_rust::agent_bus::Intention;
@@ -148,6 +150,74 @@ mod tests {
         state
             .materialize(&entry, &|_| anyhow::bail!("no voters are configured"))
             .expect("the entry should materialize")
+    }
+
+    fn decision(step: Step) -> Option<payload::Payload> {
+        let Step::Continue { decision, .. } = step else {
+            panic!("the entry should continue the protocol");
+        };
+        decision.and_then(|decision| decision.payload)
+    }
+
+    #[test]
+    fn an_intention_this_binary_cannot_decode_is_decided_like_any_intention() {
+        let unknown = Payload {
+            payload: Some(payload::Payload::Intention(Intention::default())),
+        };
+
+        let mut on_by_default = ReplayState::default();
+        assert!(
+            matches!(
+                decision(materialize(&mut on_by_default, 0, &unknown)),
+                Some(payload::Payload::Commit(Commit {
+                    intention_id: 0,
+                    ..
+                }))
+            ),
+            "ON_BY_DEFAULT commits an intention whatever its value"
+        );
+
+        let mut first_boolean_wins = ReplayState {
+            decider: DeciderMachine::FirstBooleanWins { pending: None },
+            ..Default::default()
+        };
+        assert_eq!(
+            decision(materialize(&mut first_boolean_wins, 0, &unknown)),
+            None,
+            "FIRST_BOOLEAN_WINS waits for a vote on the unknown intention"
+        );
+        assert!(
+            matches!(
+                decision(materialize(&mut first_boolean_wins, 1, &intention(None))),
+                Some(payload::Payload::Abort(Abort {
+                    intention_id: 0,
+                    ..
+                }))
+            ),
+            "the next intention supersedes the undecided unknown intention"
+        );
+    }
+
+    #[test]
+    fn a_payload_this_binary_cannot_decode_changes_nothing() {
+        let mut state = ReplayState {
+            decider: DeciderMachine::FirstBooleanWins { pending: Some(4) },
+            ..Default::default()
+        };
+
+        let Step::Continue { decision, voters } = materialize(&mut state, 5, &Payload::default())
+        else {
+            panic!("an unknown payload should continue the protocol");
+        };
+
+        assert_eq!(decision, None, "an unknown payload decides nothing");
+        assert!(voters.is_empty(), "an unknown payload asks no voters");
+        assert_eq!(
+            state.decider,
+            DeciderMachine::FirstBooleanWins { pending: Some(4) },
+            "the pending intention stays pending"
+        );
+        assert_eq!(state.policy, PerBusEngineState::default());
     }
 
     #[test]

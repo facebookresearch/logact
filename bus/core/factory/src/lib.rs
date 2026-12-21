@@ -135,13 +135,14 @@ mod tests {
     use agentbus_api::RequestContext;
     use agentbus_core::AgentBus;
     use agentbus_core::AgentBusError;
+    use agentbus_core::AgentOutput;
     use agentbus_core::AppendRequest;
     use agentbus_core::BusId;
-    use agentbus_core::Intention;
     use agentbus_core::NoopLogger;
     use agentbus_core::NoopMetrics;
     use agentbus_core::Payload;
     use agentbus_core::PollRequest;
+    use agentbus_core::agent_output;
     use agentbus_core::payload;
 
     use super::*;
@@ -184,7 +185,11 @@ mod tests {
         AppendRequest {
             bus_id: bus_id(),
             payload: Some(Payload {
-                payload: Some(payload::Payload::Intention(Intention::default())),
+                payload: Some(payload::Payload::AgentOutput(AgentOutput {
+                    agent_output: Some(agent_output::AgentOutput::StringAgentOutput(
+                        "output".into(),
+                    )),
+                })),
             }),
             ..Default::default()
         }

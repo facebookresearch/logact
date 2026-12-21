@@ -23,6 +23,7 @@ use agentbus_api::WriteOnceResult;
 use agentbus_api::WriteOnceSpace;
 use agentbus_api::environment::Clock;
 use agentbus_api::environment::Environment;
+use agentbus_api::is_known;
 use agentbus_api::payload_matches_filter;
 use agentbus_api::validate_bus_id;
 use bytes::Bytes;
@@ -143,7 +144,7 @@ impl<W: WriteOnceSpace + Clone + 'static, E: Environment + 'static, Q: Sequencer
         let bus_id = validate_bus_id(request.bus_id.as_ref())?;
         let bus_id = bus_id.agent_bus_id.clone();
 
-        let payload = request.payload.ok_or_else(|| {
+        let payload = request.payload.filter(is_known).ok_or_else(|| {
             AgentBusError::InvalidArgument(anyhow::anyhow!("Missing or unknown payload in request"))
         })?;
 
@@ -298,37 +299,31 @@ impl<W: WriteOnceSpace + Clone + 'static, E: Environment + 'static, Q: Sequencer
                     AgentBusError::PositionNotFound(anyhow::anyhow!("position {pos} not found"))
                 })?;
 
-            if let Some(stored_entry) = deserialize_entry(&serialized) {
-                // Verify the stored log_position matches the slot we read from
-                if let Some(ref header) = stored_entry.header {
-                    if header.log_position != pos as i64 {
-                        error!(
-                            agent_bus_id = bus_id,
-                            expected_position = pos,
-                            stored_position = header.log_position,
-                            "Stored log_position does not match read position"
-                        );
-                    }
+            let stored_entry = readable_entry(&bus_id, &serialized, pos);
+            // Verify the stored log_position matches the slot we read from
+            if let Some(ref header) = stored_entry.header {
+                if header.log_position != pos as i64 {
+                    error!(
+                        agent_bus_id = bus_id,
+                        expected_position = pos,
+                        stored_position = header.log_position,
+                        "Stored log_position does not match read position"
+                    );
                 }
-
-                if let Some(ref payload) = stored_entry.payload {
-                    // Apply filter if present
-                    if !payload_matches_filter(payload, &payload_types) {
-                        pos += 1;
-                        continue;
-                    }
-                } else {
-                    pos += 1;
-                    continue;
-                }
-
-                if entries.len() >= max_entries {
-                    complete = false;
-                    break;
-                }
-
-                entries.push(stored_entry);
             }
+
+            // Apply filter if present
+            if !matches_filter(&stored_entry, &payload_types) {
+                pos += 1;
+                continue;
+            }
+
+            if entries.len() >= max_entries {
+                complete = false;
+                break;
+            }
+
+            entries.push(stored_entry);
             pos += 1;
         }
 
@@ -538,32 +533,26 @@ impl<W: WriteOnceSpace + Clone + 'static, E: Environment + 'static, Q: Sequencer
                     AgentBusError::PositionNotFound(anyhow::anyhow!("position {pos} not found"))
                 })?;
 
-            if let Some(stored_entry) = deserialize_entry(&serialized) {
-                if let Some(ref header) = stored_entry.header {
-                    if header.log_position != pos as i64 {
-                        error!(
-                            agent_bus_id = agent_bus_id,
-                            expected_position = pos,
-                            stored_position = header.log_position,
-                            "Stored log_position does not match read position"
-                        );
-                    }
+            let stored_entry = readable_entry(agent_bus_id, &serialized, pos);
+            if let Some(ref header) = stored_entry.header {
+                if header.log_position != pos as i64 {
+                    error!(
+                        agent_bus_id = agent_bus_id,
+                        expected_position = pos,
+                        stored_position = header.log_position,
+                        "Stored log_position does not match read position"
+                    );
                 }
+            }
 
-                if let Some(ref payload) = stored_entry.payload {
-                    if !payload_matches_filter(payload, payload_types) {
-                        pos += 1;
-                        continue;
-                    }
-                } else {
-                    pos += 1;
-                    continue;
-                }
+            if !matches_filter(&stored_entry, payload_types) {
+                pos += 1;
+                continue;
+            }
 
-                entries.push(stored_entry);
-                if entries.len() >= max_entries {
-                    return Ok((entries, pos + 1));
-                }
+            entries.push(stored_entry);
+            if entries.len() >= max_entries {
+                return Ok((entries, pos + 1));
             }
             pos += 1;
         }
@@ -631,6 +620,34 @@ fn serialize_junk(log_position: i64, rt_timestamp_ms: i64, append_id: i64, retry
 
 fn deserialize_entry(bytes: &Bytes) -> Option<BusEntry> {
     <BusEntry as ProstMessage>::decode(&bytes[..]).ok()
+}
+
+/// The entry stored at `position`, as readers see it. An entry that does not
+/// decode, or has no payload, gets an unknown payload, so readers see it
+/// instead of a silent gap.
+fn readable_entry(agent_bus_id: &str, bytes: &Bytes, position: u64) -> BusEntry {
+    let mut entry = deserialize_entry(bytes).unwrap_or_else(|| {
+        error!(
+            agent_bus_id,
+            position, "Stored entry does not decode; returning it as unknown"
+        );
+        BusEntry {
+            header: Some(Header {
+                log_position: position as i64,
+                ..Default::default()
+            }),
+            payload: None,
+        }
+    });
+    entry.payload.get_or_insert_default();
+    entry
+}
+
+fn matches_filter(entry: &BusEntry, payload_types: &Option<Vec<i32>>) -> bool {
+    entry
+        .payload
+        .as_ref()
+        .is_some_and(|payload| payload_matches_filter(payload, payload_types))
 }
 
 #[cfg(test)]
@@ -721,7 +738,13 @@ mod tests {
                         bus_id: Some(BusId {
                             agent_bus_id: "bus".to_owned(),
                         }),
-                        payload: Some(Payload::default()),
+                        payload: Some(Payload {
+                            payload: Some(payload::Payload::AgentOutput(AgentOutput {
+                                agent_output: Some(agent_output::AgentOutput::StringAgentOutput(
+                                    "output".into(),
+                                )),
+                            })),
+                        }),
                     })
                 };
                 let (first, second) = futures::join!(append(), append());
@@ -791,7 +814,13 @@ mod tests {
                 let append = || {
                     bus.append(AppendRequest {
                         bus_id: bus_id(),
-                        payload: Some(Payload::default()),
+                        payload: Some(Payload {
+                            payload: Some(payload::Payload::AgentOutput(AgentOutput {
+                                agent_output: Some(agent_output::AgentOutput::StringAgentOutput(
+                                    "output".into(),
+                                )),
+                            })),
+                        }),
                     })
                 };
                 let (first, second) = futures::join!(append(), append());
@@ -820,6 +849,78 @@ mod tests {
                     [1],
                     "junk fills position 0 in place of the failed entry"
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn reads_return_undecodable_entries_as_unknown_and_appends_reject_them() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let mut space = InMemoryWriteOnceSpace::new(WindowedSequencer::WINDOW_SIZE);
+                let bus: WriteOnceAgentBusV2<_, _, WindowedSequencer> =
+                    WriteOnceAgentBusV2::new(space.clone(), Rc::new(RealEnvironment::new()));
+                let bus_id = || {
+                    Some(BusId {
+                        agent_bus_id: "bus".to_owned(),
+                    })
+                };
+                let append = |payload| {
+                    bus.append(AppendRequest {
+                        bus_id: bus_id(),
+                        payload: Some(Payload { payload }),
+                    })
+                };
+                let output = || {
+                    Some(payload::Payload::AgentOutput(AgentOutput {
+                        agent_output: Some(agent_output::AgentOutput::StringAgentOutput(
+                            "output".into(),
+                        )),
+                    }))
+                };
+                append(output()).await.expect("append");
+                space
+                    .write(&prefixed_space_id("bus"), 1, Bytes::from_static(b"\xff"))
+                    .await
+                    .expect("write");
+                append(output()).await.expect("append");
+                for unknown in [
+                    None,
+                    Some(payload::Payload::Intention(Intention::default())),
+                ] {
+                    assert!(
+                        matches!(
+                            append(unknown).await,
+                            Err(AgentBusError::InvalidArgument(_))
+                        ),
+                        "an unknown payload or intention cannot be appended"
+                    );
+                }
+
+                let response = bus
+                    .read_next(ReadNextRequest {
+                        bus_id: bus_id(),
+                        start_log_position: 0,
+                        end_log_position: 3,
+                        max_entries: 10,
+                        filter: Some(PayloadTypeFilter {
+                            payload_types: vec![SelectivePollType::Intention as i32],
+                        }),
+                    })
+                    .await
+                    .expect("read_next");
+                assert_eq!(
+                    response.entries,
+                    [BusEntry {
+                        header: Some(Header {
+                            log_position: 1,
+                            ..Default::default()
+                        }),
+                        payload: Some(Payload::default()),
+                    }],
+                    "an entry that does not decode is unknown, and matches every filter"
+                );
+                assert_eq!(response.next_start_position, 3);
             })
             .await;
     }

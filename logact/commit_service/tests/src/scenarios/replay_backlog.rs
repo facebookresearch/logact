@@ -17,6 +17,7 @@ mod defs {
     use agent_bus_proto_rust::agent_bus::Commit;
     use agent_bus_proto_rust::agent_bus::Intention;
     use agent_bus_proto_rust::agent_bus::Payload;
+    use agent_bus_proto_rust::agent_bus::action_output;
     use agent_bus_proto_rust::agent_bus::intention;
     use agent_bus_proto_rust::agent_bus::payload;
     use agentbus_api::AgentBus;
@@ -52,7 +53,9 @@ mod defs {
         Payload {
             payload: Some(payload::Payload::ActionOutput(ActionOutput {
                 intention_id: -1,
-                ..Default::default()
+                action_output: Some(action_output::ActionOutput::StringActionOutput(
+                    "synthetic action output".to_string(),
+                )),
             })),
         }
     }

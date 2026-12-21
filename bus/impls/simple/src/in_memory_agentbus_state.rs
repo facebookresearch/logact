@@ -12,6 +12,7 @@ use agentbus_api::AgentBusError;
 use agentbus_api::BusResult;
 use agentbus_api::TtlCheck;
 use agentbus_api::UnsafeWallTime;
+use agentbus_api::is_known;
 use agentbus_api::payload_matches_filter;
 use agentbus_api::validate_bus_id;
 
@@ -57,7 +58,7 @@ impl InMemoryAgentBusState {
         let bus_id = validate_bus_id(request.bus_id.as_ref())?;
         let bus_id = bus_id.agent_bus_id.clone();
 
-        let payload = request.payload.ok_or_else(|| {
+        let payload = request.payload.filter(is_known).ok_or_else(|| {
             AgentBusError::InvalidArgument(anyhow::anyhow!("Missing or unknown payload in request"))
         })?;
 
@@ -139,12 +140,8 @@ impl InMemoryAgentBusState {
                     }
                     let entry = &stored.entry;
                     // Apply filter if present
-                    if let Some(ref payload) = entry.payload {
-                        if !payload_matches_filter(payload, payload_types) {
-                            continue;
-                        }
-                    } else {
-                        continue; // Skip entries with no payload
+                    if !matches_filter(entry, payload_types) {
+                        continue;
                     }
 
                     if result.len() >= max_entries {
@@ -207,11 +204,7 @@ impl InMemoryAgentBusState {
                 )));
             }
             let entry = &stored.entry;
-            if let Some(ref payload) = entry.payload {
-                if !payload_matches_filter(payload, payload_types) {
-                    continue;
-                }
-            } else {
+            if !matches_filter(entry, payload_types) {
                 continue;
             }
 
@@ -231,4 +224,13 @@ impl InMemoryAgentBusState {
 
         Ok((entries, end_position))
     }
+}
+
+/// Readers see an entry without a payload as unknown, like any other entry
+/// this binary cannot decode.
+fn matches_filter(entry: &BusEntry, payload_types: &Option<Vec<i32>>) -> bool {
+    entry
+        .payload
+        .as_ref()
+        .is_none_or(|payload| payload_matches_filter(payload, payload_types))
 }

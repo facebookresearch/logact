@@ -43,18 +43,45 @@ pub fn get_payload_type(payload: &Payload) -> Option<i32> {
 
 /// Checks if a payload matches the given filter.
 /// Returns false for junk, which readers skip.
+/// Returns true for an unknown payload, one with no value: this binary cannot
+/// decode it, as with a newer or removed payload type, so it matches every
+/// filter and readers decide what to do with it.
 /// Otherwise returns true if filter is None (no filtering) or if the payload type is in the filter.
-/// Returns false if the payload has no type or doesn't match the filter.
 pub fn payload_matches_filter(payload: &Payload, filter: &Option<Vec<i32>>) -> bool {
-    if let Some(payload::Payload::Junk(_)) = payload.payload {
-        return false;
+    match (&payload.payload, filter) {
+        (Some(payload::Payload::Junk(_)), _) => false,
+        (None, _) | (Some(_), None) => true,
+        (Some(_), Some(types)) => {
+            get_payload_type(payload).is_some_and(|payload_type| types.contains(&payload_type))
+        }
     }
-    match filter {
-        None => true,
-        Some(types) => match get_payload_type(payload) {
-            Some(payload_type) => types.contains(&payload_type),
-            None => false,
-        },
+}
+
+/// Returns false for an unknown payload, one with no value or whose inner value
+/// is missing: these stand for entries a reader cannot decode, as with a type
+/// added by a newer binary, and are never appended.
+pub fn is_known(payload: &Payload) -> bool {
+    match &payload.payload {
+        None => false,
+        Some(payload::Payload::Intention(value)) => value.intention.is_some(),
+        Some(payload::Payload::InferenceInput(value)) => value.inference_input.is_some(),
+        Some(payload::Payload::InferenceOutput(value)) => value.inference_output.is_some(),
+        Some(payload::Payload::ActionOutput(value)) => value.action_output.is_some(),
+        Some(payload::Payload::AgentInput(value)) => value.agent_input.is_some(),
+        Some(payload::Payload::AgentOutput(value)) => value.agent_output.is_some(),
+        Some(payload::Payload::Vote(value)) => value
+            .abstract_vote
+            .as_ref()
+            .is_none_or(|vote| vote.vote_type.is_some()),
+        Some(payload::Payload::Control(value)) => value.control.is_some(),
+        Some(
+            payload::Payload::DeciderPolicy(_)
+            | payload::Payload::VoterPolicy(_)
+            | payload::Payload::Commit(_)
+            | payload::Payload::Abort(_)
+            | payload::Payload::Mail(_)
+            | payload::Payload::Junk(_),
+        ) => true,
     }
 }
 
@@ -375,19 +402,67 @@ pub async fn read_range<B: crate::AgentBus>(
 
 #[cfg(test)]
 mod tests {
+    use agent_bus_proto_rust::agent_bus::AgentOutput;
+    use agent_bus_proto_rust::agent_bus::Vote;
+    use agent_bus_proto_rust::agent_bus::agent_output;
+
     use super::*;
 
     #[test]
-    fn junk_matches_no_filter() {
+    fn junk_matches_no_filter_and_unknown_matches_every_filter() {
         let payload = |payload| Payload {
             payload: Some(payload),
         };
         let junk = payload(payload::Payload::Junk(Default::default()));
-        let mail = payload(payload::Payload::Mail(Default::default()));
+        let output = payload(payload::Payload::AgentOutput(Default::default()));
+        let intentions = Some(vec![SelectivePollType::Intention as i32]);
         assert!(!payload_matches_filter(&junk, &None), "readers skip junk");
         assert!(
-            payload_matches_filter(&mail, &None),
+            payload_matches_filter(&output, &None),
             "no filter matches the rest"
         );
+        assert!(!payload_matches_filter(&output, &intentions));
+        for filter in [None, intentions] {
+            assert!(
+                payload_matches_filter(&Payload::default(), &filter),
+                "readers see unknown payloads whatever the filter"
+            );
+        }
+    }
+
+    #[test]
+    fn payloads_with_missing_values_are_not_known() {
+        let payload = |payload| Payload {
+            payload: Some(payload),
+        };
+        let unknown = [
+            Payload::default(),
+            payload(payload::Payload::Intention(Default::default())),
+            payload(payload::Payload::InferenceInput(Default::default())),
+            payload(payload::Payload::InferenceOutput(Default::default())),
+            payload(payload::Payload::ActionOutput(Default::default())),
+            payload(payload::Payload::AgentInput(Default::default())),
+            payload(payload::Payload::AgentOutput(Default::default())),
+            payload(payload::Payload::Vote(Vote {
+                abstract_vote: Some(Default::default()),
+                ..Default::default()
+            })),
+            payload(payload::Payload::Control(Default::default())),
+        ];
+        for payload in &unknown {
+            assert!(!is_known(payload), "{payload:?} should be unknown");
+        }
+        assert!(is_known(&payload(payload::Payload::AgentOutput(
+            AgentOutput {
+                agent_output: Some(agent_output::AgentOutput::StringAgentOutput("x".into())),
+            }
+        ))));
+        assert!(
+            is_known(&payload(payload::Payload::Vote(Default::default()))),
+            "a vote with no vote type is known"
+        );
+        assert!(is_known(&payload(payload::Payload::Commit(
+            Default::default()
+        ))));
     }
 }

@@ -58,6 +58,7 @@ pub use environment::UnsafeWallTime;
 pub use feature_flags::FeatureFlags;
 pub use helpers::ParsedEntry;
 pub use helpers::get_payload_type;
+pub use helpers::is_known;
 pub use helpers::parse_entry;
 pub use helpers::payload_matches_filter;
 pub use helpers::read_range;
