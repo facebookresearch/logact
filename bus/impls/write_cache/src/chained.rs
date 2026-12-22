@@ -13,8 +13,6 @@ use agentbus_api::WriteCacheResult;
 use bytes::Bytes;
 use futures::future::join_all;
 
-const SEPARATOR: char = ',';
-
 /// Chain replication over fixed, distinct cache replicas, ordered from head
 /// to tail. A write goes to each replica in order and is acknowledged once the
 /// tail accepts it. Flushes and seals go to the tail alone.
@@ -24,9 +22,10 @@ const SEPARATOR: char = ',';
 /// can be acknowledged afterwards. Entries that reach earlier replicas but not
 /// the tail are never acknowledged and never persisted.
 ///
-/// A tenure's id lists its replicas' tenure ids in chain order, so `create`
-/// needs every replica. Replica membership must survive client restarts and
-/// endpoint changes.
+/// A tenure's id lists its replicas' tenure ids in chain order, in brackets
+/// (`[a,b,c]`), so `create` needs every replica, and a chain's id can itself be
+/// a replica's (`[[a,b],[c,d]]`). Replica membership must survive client
+/// restarts and endpoint changes.
 #[derive(Clone)]
 pub struct ChainedWriteCache<C> {
     replicas: Vec<C>,
@@ -41,14 +40,13 @@ impl<C> ChainedWriteCache<C> {
     /// The replicas' tenure ids that `id` lists, or
     /// [`WriteCacheError::NotFound`] if `id` is not one of this chain's.
     fn replica_ids(&self, id: &WriteCacheId) -> WriteCacheResult<Vec<WriteCacheId>> {
-        let ids: Vec<_> =
-            id.0.split(SEPARATOR)
+        match split(&id.0) {
+            Some(ids) if ids.len() == self.replicas.len() => Ok(ids
+                .into_iter()
                 .map(|id| WriteCacheId(id.to_owned()))
-                .collect();
-        if ids.len() != self.replicas.len() {
-            return Err(WriteCacheError::NotFound);
+                .collect()),
+            _ => Err(WriteCacheError::NotFound),
         }
-        Ok(ids)
     }
 
     fn tail(&self, id: &WriteCacheId) -> WriteCacheResult<(&C, WriteCacheId)> {
@@ -64,10 +62,10 @@ impl<C: WriteCache> WriteCache for ChainedWriteCache<C> {
         let created = join_all(self.replicas.iter().map(|replica| replica.create())).await;
         if created
             .iter()
-            .all(|id| id.as_ref().is_ok_and(|id| !id.0.contains(SEPARATOR)))
+            .all(|id| id.as_ref().is_ok_and(|id| is_element(&id.0)))
         {
             let ids: Vec<_> = created.into_iter().flatten().map(|id| id.0).collect();
-            return Ok(WriteCacheId(ids.join(&SEPARATOR.to_string())));
+            return Ok(WriteCacheId(format!("[{}]", ids.join(","))));
         }
         join_all(
             self.replicas
@@ -81,7 +79,7 @@ impl<C: WriteCache> WriteCache for ChainedWriteCache<C> {
             .find_map(Result::err)
             .unwrap_or_else(|| {
                 WriteCacheError::Internal(anyhow::anyhow!(
-                    "replica tenure ids must not contain {SEPARATOR:?}"
+                    "replica tenure ids must have balanced brackets and no commas outside them"
                 ))
             }))
     }
@@ -120,4 +118,31 @@ impl<C: WriteCache> WriteCache for ChainedWriteCache<C> {
         .into_iter()
         .collect()
     }
+}
+
+/// The comma-separated elements of `[a,b,...]`, splitting only at commas
+/// outside nested brackets, or `None` if `id` is not such a list.
+fn split(id: &str) -> Option<Vec<&str>> {
+    let inner = id.strip_prefix('[')?.strip_suffix(']')?;
+    let mut elements = Vec::new();
+    let (mut depth, mut start) = (0usize, 0);
+    for (i, c) in inner.char_indices() {
+        match c {
+            '[' => depth += 1,
+            ']' => depth = depth.checked_sub(1)?,
+            ',' if depth == 0 => {
+                elements.push(&inner[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    (depth == 0).then_some(())?;
+    elements.push(&inner[start..]);
+    Some(elements)
+}
+
+/// Whether `id` can be an element of a list that [`split`] parses.
+fn is_element(id: &str) -> bool {
+    split(&format!("[{id}]")).is_some_and(|elements| elements.len() == 1)
 }
