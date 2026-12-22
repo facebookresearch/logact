@@ -24,6 +24,7 @@ pub use agentbus_api::Environment;
 pub use agentbus_api::FeatureFlags;
 pub use agentbus_api::NoopLogger;
 pub use agentbus_api::NoopMetrics;
+pub use agentbus_api::Observability;
 pub use agentbus_api::RealEnvironment;
 pub use agentbus_observable::ObservableAgentBus;
 use async_trait::async_trait;

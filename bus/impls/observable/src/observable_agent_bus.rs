@@ -5,7 +5,6 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-use std::rc::Rc;
 use std::time::Duration;
 
 use agentbus_api::AgentBus;
@@ -19,13 +18,13 @@ use agentbus_api::Clock;
 use agentbus_api::Environment;
 use agentbus_api::LogRow;
 use agentbus_api::MonotonicInstant;
+use agentbus_api::Observability;
 use agentbus_api::Payload;
 use agentbus_api::PollRequest;
 use agentbus_api::PollResponse;
 use agentbus_api::ReadNextRequest;
 use agentbus_api::ReadNextResponse;
 use agentbus_api::logger::AgentbusLogger;
-use agentbus_api::metrics::AgentBusMetrics;
 use agentbus_api::payload;
 use agentbus_api::validate_bus_id;
 
@@ -34,39 +33,30 @@ const COMPONENT: &str = "agent_bus";
 
 pub struct ObservableAgentBus<T, E: Environment> {
     inner: T,
-    metrics: Rc<dyn AgentBusMetrics>,
-    logger: Rc<dyn AgentbusLogger>,
-    environment: Rc<E>,
+    observability: Observability<dyn AgentbusLogger, E>,
 }
 
 impl<T: Clone, E: Environment> Clone for ObservableAgentBus<T, E> {
     fn clone(&self) -> Self {
         Self {
             inner: self.inner.clone(),
-            metrics: self.metrics.clone(),
-            logger: self.logger.clone(),
-            environment: self.environment.clone(),
+            observability: self.observability.clone(),
         }
     }
 }
 
 impl<T: AgentBus, E: Environment> ObservableAgentBus<T, E> {
-    pub fn new(
-        inner: T,
-        metrics: Rc<dyn AgentBusMetrics>,
-        logger: Rc<dyn AgentbusLogger>,
-        environment: Rc<E>,
-    ) -> Self {
+    pub fn new(inner: T, observability: Observability<dyn AgentbusLogger, E>) -> Self {
         Self {
             inner,
-            metrics,
-            logger,
-            environment,
+            observability,
         }
     }
 
     fn monotonic_time(&self) -> MonotonicInstant {
-        self.environment.with_clock(|c| c.monotonic_time())
+        self.observability
+            .environment
+            .with_clock(|c| c.monotonic_time())
     }
 
     fn elapsed(&self, start: MonotonicInstant) -> Duration {
@@ -124,8 +114,8 @@ fn add_result_status<T>(row: LogRow, result: &BusResult<T>) -> LogRow {
 
 impl<T: AgentBus, E: Environment> AgentBus for ObservableAgentBus<T, E> {
     async fn append(&self, request: AppendRequest) -> BusResult<AppendResponse> {
-        self.metrics
-            .record_counter("append.agent_bus.num_calls", 1, NO_TAGS);
+        let metrics = self.observability.metrics.as_ref();
+        metrics.record_counter("append.agent_bus.num_calls", 1, NO_TAGS);
         let bus_id = validate_bus_id(request.bus_id.as_ref())?;
         let bus_id = bus_id.agent_bus_id.clone();
         let payload_type = request
@@ -138,15 +128,14 @@ impl<T: AgentBus, E: Environment> AgentBus for ObservableAgentBus<T, E> {
         let result = self.inner.append(request).await;
 
         let elapsed = self.elapsed(start);
-        self.metrics.record_histogram(
+        metrics.record_histogram(
             "append.agent_bus.latency_us",
             elapsed.as_micros() as i64,
             NO_TAGS,
         );
 
         if result.is_err() {
-            self.metrics
-                .record_counter("append.agent_bus.num_errors", 1, NO_TAGS);
+            metrics.record_counter("append.agent_bus.num_errors", 1, NO_TAGS);
         }
 
         let mut row = add_result_status(
@@ -157,14 +146,14 @@ impl<T: AgentBus, E: Environment> AgentBus for ObservableAgentBus<T, E> {
         if let Ok(response) = &result {
             row = row.add_i64_field("position", response.log_position);
         }
-        self.logger.log_row(row);
+        self.observability.logger.log_row(row);
 
         result
     }
 
     async fn poll(&self, request: PollRequest) -> BusResult<PollResponse> {
-        self.metrics
-            .record_counter("poll.agent_bus.num_calls", 1, NO_TAGS);
+        let metrics = self.observability.metrics.as_ref();
+        metrics.record_counter("poll.agent_bus.num_calls", 1, NO_TAGS);
         let bus_id = validate_bus_id(request.bus_id.as_ref())?;
         let bus_id = bus_id.agent_bus_id.clone();
         let start_position = request.start_log_position;
@@ -174,21 +163,20 @@ impl<T: AgentBus, E: Environment> AgentBus for ObservableAgentBus<T, E> {
         let result = self.inner.poll(request).await;
 
         let elapsed = self.elapsed(start);
-        self.metrics.record_histogram(
+        metrics.record_histogram(
             "poll.agent_bus.latency_us",
             elapsed.as_micros() as i64,
             NO_TAGS,
         );
 
         if let Ok(ref response) = result {
-            self.metrics.record_histogram(
+            metrics.record_histogram(
                 "poll.agent_bus.entries_returned",
                 response.entries.len() as i64,
                 NO_TAGS,
             );
         } else {
-            self.metrics
-                .record_counter("poll.agent_bus.num_errors", 1, NO_TAGS);
+            metrics.record_counter("poll.agent_bus.num_errors", 1, NO_TAGS);
         }
 
         let row = self
@@ -201,14 +189,14 @@ impl<T: AgentBus, E: Environment> AgentBus for ObservableAgentBus<T, E> {
                 .add_i64_field("entries_returned", response.entries.len() as i64)
                 .add_i64_field("complete", if response.complete { 1 } else { 0 });
         }
-        self.logger.log_row(row);
+        self.observability.logger.log_row(row);
 
         result
     }
 
     async fn read_next(&self, request: ReadNextRequest) -> BusResult<ReadNextResponse> {
-        self.metrics
-            .record_counter("read_next.agent_bus.num_calls", 1, NO_TAGS);
+        let metrics = self.observability.metrics.as_ref();
+        metrics.record_counter("read_next.agent_bus.num_calls", 1, NO_TAGS);
         let bus_id = validate_bus_id(request.bus_id.as_ref())?;
         let bus_id = bus_id.agent_bus_id.clone();
         let start_position = request.start_log_position;
@@ -218,21 +206,20 @@ impl<T: AgentBus, E: Environment> AgentBus for ObservableAgentBus<T, E> {
         let result = self.inner.read_next(request).await;
 
         let elapsed = self.elapsed(start);
-        self.metrics.record_histogram(
+        metrics.record_histogram(
             "read_next.agent_bus.latency_us",
             elapsed.as_micros() as i64,
             NO_TAGS,
         );
 
         if let Ok(ref response) = result {
-            self.metrics.record_histogram(
+            metrics.record_histogram(
                 "read_next.agent_bus.entries_returned",
                 response.entries.len() as i64,
                 NO_TAGS,
             );
         } else {
-            self.metrics
-                .record_counter("read_next.agent_bus.num_errors", 1, NO_TAGS);
+            metrics.record_counter("read_next.agent_bus.num_errors", 1, NO_TAGS);
         }
 
         let row = self
@@ -245,14 +232,14 @@ impl<T: AgentBus, E: Environment> AgentBus for ObservableAgentBus<T, E> {
                 .add_i64_field("entries_returned", response.entries.len() as i64)
                 .add_i64_field("next_position", response.next_start_position);
         }
-        self.logger.log_row(row);
+        self.observability.logger.log_row(row);
 
         result
     }
 
     async fn check_tail(&self, request: CheckTailRequest) -> BusResult<CheckTailResponse> {
-        self.metrics
-            .record_counter("check_tail.agent_bus.num_calls", 1, NO_TAGS);
+        let metrics = self.observability.metrics.as_ref();
+        metrics.record_counter("check_tail.agent_bus.num_calls", 1, NO_TAGS);
         let bus_id = validate_bus_id(request.bus_id.as_ref())?;
         let bus_id = bus_id.agent_bus_id.clone();
         let start = self.monotonic_time();
@@ -260,22 +247,21 @@ impl<T: AgentBus, E: Environment> AgentBus for ObservableAgentBus<T, E> {
         let result = self.inner.check_tail(request).await;
 
         let elapsed = self.elapsed(start);
-        self.metrics.record_histogram(
+        metrics.record_histogram(
             "check_tail.agent_bus.latency_us",
             elapsed.as_micros() as i64,
             NO_TAGS,
         );
 
         if result.is_err() {
-            self.metrics
-                .record_counter("check_tail.agent_bus.num_errors", 1, NO_TAGS);
+            metrics.record_counter("check_tail.agent_bus.num_errors", 1, NO_TAGS);
         }
 
         let mut row = add_result_status(self.base_row("check_tail", &bus_id, elapsed), &result);
         if let Ok(response) = &result {
             row = row.add_i64_field("tail_position", response.tail_position);
         }
-        self.logger.log_row(row);
+        self.observability.logger.log_row(row);
 
         result
     }

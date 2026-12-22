@@ -8,7 +8,6 @@
 //! ObservableWriteOnceSpace: metrics instrumentation for WriteOnceSpace backends.
 
 use std::num::NonZeroU64;
-use std::rc::Rc;
 use std::time::Duration;
 
 use agentbus_api::AgentBusMetrics;
@@ -17,6 +16,7 @@ use agentbus_api::Clock;
 use agentbus_api::Environment;
 use agentbus_api::LogRow;
 use agentbus_api::MonotonicInstant;
+use agentbus_api::Observability;
 use agentbus_api::Tail;
 use agentbus_api::WriteOnceError;
 use agentbus_api::WriteOnceResult;
@@ -31,9 +31,7 @@ const COMPONENT: &str = "write_once_space";
 /// Decorates a [`WriteOnceSpace`] with low-cardinality operation metrics.
 pub struct ObservableWriteOnceSpace<W, E: Environment> {
     inner: W,
-    metrics: Rc<dyn AgentBusMetrics>,
-    logger: Rc<dyn AgentbusLogger>,
-    environment: Rc<E>,
+    observability: Observability<dyn AgentbusLogger, E>,
     component: &'static str,
 }
 
@@ -41,26 +39,17 @@ impl<W: Clone, E: Environment> Clone for ObservableWriteOnceSpace<W, E> {
     fn clone(&self) -> Self {
         Self {
             inner: self.inner.clone(),
-            metrics: self.metrics.clone(),
-            logger: self.logger.clone(),
-            environment: self.environment.clone(),
+            observability: self.observability.clone(),
             component: self.component,
         }
     }
 }
 
 impl<W, E: Environment> ObservableWriteOnceSpace<W, E> {
-    pub fn new(
-        inner: W,
-        metrics: Rc<dyn AgentBusMetrics>,
-        logger: Rc<dyn AgentbusLogger>,
-        environment: Rc<E>,
-    ) -> Self {
+    pub fn new(inner: W, observability: Observability<dyn AgentbusLogger, E>) -> Self {
         Self {
             inner,
-            metrics,
-            logger,
-            environment,
+            observability,
             component: COMPONENT,
         }
     }
@@ -83,7 +72,9 @@ impl<W, E: Environment> ObservableWriteOnceSpace<W, E> {
     }
 
     fn monotonic_time(&self) -> MonotonicInstant {
-        self.environment.with_clock(|c| c.monotonic_time())
+        self.observability
+            .environment
+            .with_clock(|c| c.monotonic_time())
     }
 
     fn elapsed(&self, start: MonotonicInstant) -> Duration {
@@ -134,37 +125,30 @@ impl<W: WriteOnceSpace, E: Environment> WriteOnceSpace for ObservableWriteOnceSp
     }
 
     async fn tail(&self, space_id: &str) -> WriteOnceResult<Tail> {
-        let logger = self.logger.clone();
-        self.metrics
-            .record_counter(&self.metric_key("tail", "num_calls"), 1, NO_TAGS);
+        let metrics = self.observability.metrics.as_ref();
+        metrics.record_counter(&self.metric_key("tail", "num_calls"), 1, NO_TAGS);
         let start = self.monotonic_time();
 
         let result = self.inner.tail(space_id).await;
 
         let elapsed = self.elapsed(start);
-        record_latency(
-            &*self.metrics,
-            &self.metric_key("tail", "latency_us"),
-            elapsed,
-        );
+        record_latency(metrics, &self.metric_key("tail", "latency_us"), elapsed);
         if result.is_err() {
-            self.metrics
-                .record_counter(&self.metric_key("tail", "num_errors"), 1, NO_TAGS);
+            metrics.record_counter(&self.metric_key("tail", "num_errors"), 1, NO_TAGS);
         }
 
         let row = LogRow::default().add_i64_field("window_size", self.window_size().get() as i64);
         let row = add_tail_result(self.base_row(row, "tail", space_id, elapsed), &result);
-        logger.log_row(row);
+        self.observability.logger.log_row(row);
 
         result
     }
 
     async fn write(&mut self, space_id: &str, address: u64, value: Bytes) -> WriteOnceResult<()> {
-        let logger = self.logger.clone();
+        let metrics = self.observability.metrics.as_ref();
         let value_bytes = value.len();
-        self.metrics
-            .record_counter(&self.metric_key("write", "num_calls"), 1, NO_TAGS);
-        self.metrics.record_histogram(
+        metrics.record_counter(&self.metric_key("write", "num_calls"), 1, NO_TAGS);
+        metrics.record_histogram(
             &self.metric_key("write", "value_bytes"),
             value_bytes as i64,
             NO_TAGS,
@@ -174,16 +158,11 @@ impl<W: WriteOnceSpace, E: Environment> WriteOnceSpace for ObservableWriteOnceSp
         let result = self.inner.write(space_id, address, value).await;
 
         let elapsed = self.elapsed(start);
-        record_latency(
-            &*self.metrics,
-            &self.metric_key("write", "latency_us"),
-            elapsed,
-        );
+        record_latency(metrics, &self.metric_key("write", "latency_us"), elapsed);
         match &result {
             Ok(()) => {}
             Err(WriteOnceError::AddressAlreadyExists(_)) => {
-                self.metrics
-                    .record_counter(&self.metric_key("write", "num_conflicts"), 1, NO_TAGS);
+                metrics.record_counter(&self.metric_key("write", "num_conflicts"), 1, NO_TAGS);
             }
             Err(
                 WriteOnceError::DataExpired(_)
@@ -192,8 +171,7 @@ impl<W: WriteOnceSpace, E: Environment> WriteOnceSpace for ObservableWriteOnceSp
                 | WriteOnceError::BackendUnavailable(_)
                 | WriteOnceError::InternalError(_),
             ) => {
-                self.metrics
-                    .record_counter(&self.metric_key("write", "num_errors"), 1, NO_TAGS);
+                metrics.record_counter(&self.metric_key("write", "num_errors"), 1, NO_TAGS);
             }
         }
 
@@ -201,32 +179,25 @@ impl<W: WriteOnceSpace, E: Environment> WriteOnceSpace for ObservableWriteOnceSp
             .add_i64_field("position", address as i64)
             .add_i64_field("value_bytes", value_bytes as i64);
         let row = add_write_result(self.base_row(row, "write", space_id, elapsed), &result);
-        logger.log_row(row);
+        self.observability.logger.log_row(row);
 
         result
     }
 
     async fn read(&self, space_id: &str, address: u64) -> WriteOnceResult<Option<Bytes>> {
-        let logger = self.logger.clone();
-        self.metrics
-            .record_counter(&self.metric_key("read", "num_calls"), 1, NO_TAGS);
+        let metrics = self.observability.metrics.as_ref();
+        metrics.record_counter(&self.metric_key("read", "num_calls"), 1, NO_TAGS);
         let start = self.monotonic_time();
 
         let result = self.inner.read(space_id, address).await;
 
         let elapsed = self.elapsed(start);
-        record_latency(
-            &*self.metrics,
-            &self.metric_key("read", "latency_us"),
-            elapsed,
-        );
+        record_latency(metrics, &self.metric_key("read", "latency_us"), elapsed);
         if matches!(&result, Ok(None)) {
-            self.metrics
-                .record_counter(&self.metric_key("read", "num_misses"), 1, NO_TAGS);
+            metrics.record_counter(&self.metric_key("read", "num_misses"), 1, NO_TAGS);
         }
         if result.is_err() {
-            self.metrics
-                .record_counter(&self.metric_key("read", "num_errors"), 1, NO_TAGS);
+            metrics.record_counter(&self.metric_key("read", "num_errors"), 1, NO_TAGS);
         }
 
         let mut row = self.base_row(
@@ -250,7 +221,7 @@ impl<W: WriteOnceSpace, E: Environment> WriteOnceSpace for ObservableWriteOnceSp
                 .error_code(write_once_error_code(error))
                 .error_message(write_once_error_message(error)),
         };
-        logger.log_row(row);
+        self.observability.logger.log_row(row);
 
         result
     }
@@ -258,6 +229,8 @@ impl<W: WriteOnceSpace, E: Environment> WriteOnceSpace for ObservableWriteOnceSp
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
+
     use agentbus_api::InMemoryLogger;
     use agentbus_api::InMemoryMetrics;
     use agentbus_api::LogRow;
@@ -282,21 +255,19 @@ mod tests {
                 let metrics = Rc::new(InMemoryMetrics::new());
                 let logger = Rc::new(InMemoryLogger::new());
                 let environment = Rc::new(RealEnvironment::new());
+                let observability: Observability = Observability {
+                    metrics: metrics.clone(),
+                    logger: logger.clone(),
+                    environment: environment.clone(),
+                };
                 let backing = ObservableWriteOnceSpace::new(
                     InMemoryWriteOnceSpace::new(NonZeroU64::new(10).unwrap()),
-                    metrics.clone(),
-                    logger.clone(),
-                    environment.clone(),
+                    observability.clone(),
                 );
                 let cached = CachingWriteOnceSpace::new(backing, max_entries, 1024)
                     .with_write_ttl(environment.clone(), Duration::from_secs(60));
-                let mut space = ObservableWriteOnceSpace::new(
-                    cached,
-                    metrics.clone(),
-                    logger.clone(),
-                    environment,
-                )
-                .with_component("cached_write_once_space");
+                let mut space = ObservableWriteOnceSpace::new(cached, observability)
+                    .with_component("cached_write_once_space");
 
                 space
                     .write("space", 0, Bytes::from_static(b"value"))
@@ -405,9 +376,11 @@ mod tests {
             let environment = Rc::new(RealEnvironment::new());
             let mut space = ObservableWriteOnceSpace::new(
                 InMemoryWriteOnceSpace::new(NonZeroU64::new(10).unwrap()),
-                metrics.clone(),
-                logger.clone(),
-                environment,
+                Observability {
+                    metrics: metrics.clone(),
+                    logger: logger.clone(),
+                    environment,
+                },
             );
 
             space

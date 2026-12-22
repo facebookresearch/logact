@@ -15,6 +15,7 @@ use agentbus_api::InMemoryLogger;
 use agentbus_api::InMemoryMetrics;
 use agentbus_api::Intention;
 use agentbus_api::LogRow;
+use agentbus_api::Observability;
 use agentbus_api::Payload;
 use agentbus_api::PayloadTypeFilter;
 use agentbus_api::PollRequest;
@@ -41,7 +42,14 @@ fn test_metrics_recorded_on_append_and_poll() {
     let inner = InMemoryAgentBus::new(env.clone());
     let metrics = Rc::new(InMemoryMetrics::new());
     let logger = Rc::new(InMemoryLogger::new());
-    let bus = ObservableAgentBus::new(inner, metrics.clone(), logger.clone(), env.clone());
+    let bus = ObservableAgentBus::new(
+        inner,
+        Observability {
+            metrics: metrics.clone(),
+            logger: logger.clone(),
+            environment: env.clone(),
+        },
+    );
 
     let handle = env.spawn(async move {
         let payload = Payload {
@@ -164,7 +172,14 @@ fn test_filter_payload_types_are_not_logged() {
     let inner = InMemoryAgentBus::new(env.clone());
     let metrics = Rc::new(InMemoryMetrics::new());
     let logger = Rc::new(InMemoryLogger::new());
-    let bus = ObservableAgentBus::new(inner, metrics, logger.clone(), env.clone());
+    let bus = ObservableAgentBus::new(
+        inner,
+        Observability {
+            metrics,
+            logger: logger.clone(),
+            environment: env.clone(),
+        },
+    );
 
     let handle = env.spawn(async move {
         bus.poll(PollRequest {

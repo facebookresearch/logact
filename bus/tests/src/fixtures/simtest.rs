@@ -16,6 +16,7 @@ use agentbus_api::ExtremelyUnsafeNoOpGate;
 use agentbus_api::InMemoryMetrics;
 use agentbus_api::NoopLogger;
 use agentbus_api::NoopMetrics;
+use agentbus_api::Observability;
 use agentbus_api::WriteOnceSpace;
 use agentbus_api::metrics::AgentBusMetrics;
 use agentbus_observable::ObservableAgentBus;
@@ -86,9 +87,11 @@ impl<const CACHE_CAPACITY: usize> ConformanceFixture
         let environment = self.get_env();
         let space = ObservableWriteOnceSpace::new(
             self.space_fixture.create_impl(),
-            self.metrics.clone(),
-            Rc::new(NoopLogger),
-            environment.clone(),
+            Observability {
+                metrics: self.metrics.clone(),
+                logger: Rc::new(NoopLogger),
+                environment: environment.clone(),
+            },
         );
         WriteOnceAgentBusV2::new_with_cache_capacity(
             space,
@@ -302,9 +305,11 @@ where
         .expect("Failed to create FaultInjectingAgentBus");
         ObservableAgentBus::new(
             fault_bus,
-            self.metrics.clone(),
-            Rc::new(NoopLogger),
-            self.inner.get_env(),
+            Observability {
+                metrics: self.metrics.clone(),
+                logger: Rc::new(NoopLogger),
+                environment: self.inner.get_env(),
+            },
         )
     }
 }

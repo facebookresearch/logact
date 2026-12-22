@@ -22,6 +22,7 @@ pub mod stateless_voter_adapter;
 pub mod storage;
 pub mod voter_factory;
 
+pub use agentbus_api::Observability;
 pub use agentbus_api::RetryConfig;
 pub use applicator::Applicator;
 pub use applicator::ApplyError;
@@ -47,7 +48,6 @@ pub use logact_commit_service_api::PolicyState;
 pub use logact_commit_service_api::VersionedPolicy;
 pub use logact_commit_service_api::VersionedPolicyState;
 pub use logact_commit_service_static_config::StaticConfigPolicyProvider;
-pub use observable_applicator::Observability;
 pub use observable_applicator::ObservableApplicator;
 pub use observable_storage::ObservableStorage;
 pub use observable_storage::storage_error_code;

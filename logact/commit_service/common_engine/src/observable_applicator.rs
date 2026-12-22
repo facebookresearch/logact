@@ -10,7 +10,7 @@
 //! `ObservableApplicator` wraps any inner [`Applicator`] and, on every `apply`
 //! call, emits:
 //!
-//! - **Metrics** via [`AgentBusMetrics`]: a throughput counter, a latency
+//! - **Metrics** via [`AgentBusMetrics`](agentbus_api::AgentBusMetrics): a throughput counter, a latency
 //!   histogram, and (on failure) an error counter. All are tagged by applicator
 //!   kind, and the error counter is also tagged by stable error code.
 //! - **A structured row** via [`AgentbusLogger`]: the applicator `component`,
@@ -29,30 +29,12 @@ use agent_bus_proto_rust::agent_bus::Payload;
 use agentbus_api::Clock;
 use agentbus_api::Environment;
 use agentbus_api::LogRow;
+use agentbus_api::Observability;
 use agentbus_api::logger::AgentbusLogger;
-use agentbus_api::metrics::AgentBusMetrics;
 use agentbus_api::parse_entry;
 
 use crate::Applicator;
 use crate::ApplyError;
-
-/// The observability backends shared by engine decorators for metrics,
-/// structured logging, and latency timing.
-pub struct Observability<L, E> {
-    pub metrics: Rc<dyn AgentBusMetrics>,
-    pub logger: Rc<L>,
-    pub environment: Rc<E>,
-}
-
-impl<L, E> Clone for Observability<L, E> {
-    fn clone(&self) -> Self {
-        Self {
-            metrics: self.metrics.clone(),
-            logger: self.logger.clone(),
-            environment: self.environment.clone(),
-        }
-    }
-}
 
 /// Wraps an [`Applicator`] with metrics and structured-row logging.
 pub struct ObservableApplicator<L, E: Environment> {
@@ -161,6 +143,7 @@ mod tests {
     use agent_bus_proto_rust::agent_bus::Intention;
     use agent_bus_proto_rust::agent_bus::intention;
     use agent_bus_proto_rust::agent_bus::payload;
+    use agentbus_api::AgentBusMetrics;
     use agentbus_api::InMemoryLogger;
     use agentbus_api::InMemoryMetrics;
     use agentbus_api::LogRow;

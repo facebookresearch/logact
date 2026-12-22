@@ -16,12 +16,45 @@
 
 use std::fmt::Display;
 use std::future::Future;
+use std::rc::Rc;
 use std::time::Duration;
 
 use crate::AgentBusMetrics;
+use crate::AgentbusLogger;
 use crate::Clock;
 use crate::Environment;
 use crate::LogRow;
+use crate::NoopLogger;
+use crate::NoopMetrics;
+use crate::RealEnvironment;
+
+/// Metrics, structured logging and the clock shared by observable decorators.
+pub struct Observability<L: ?Sized = dyn AgentbusLogger, E = RealEnvironment> {
+    pub metrics: Rc<dyn AgentBusMetrics>,
+    pub logger: Rc<L>,
+    pub environment: Rc<E>,
+}
+
+impl<L: ?Sized, E> Clone for Observability<L, E> {
+    fn clone(&self) -> Self {
+        Self {
+            metrics: self.metrics.clone(),
+            logger: self.logger.clone(),
+            environment: self.environment.clone(),
+        }
+    }
+}
+
+impl<E> Observability<dyn AgentbusLogger, E> {
+    /// Use the environment's clock without recording metrics or logs.
+    pub fn noop(environment: Rc<E>) -> Self {
+        Self {
+            metrics: Rc::new(NoopMetrics),
+            logger: Rc::new(NoopLogger),
+            environment,
+        }
+    }
+}
 
 /// One operation of an observable decorator: `operation` and `component` form
 /// its metric keys, `<operation>.<component>.<metric>`, and every metric it

@@ -71,6 +71,7 @@ pub use metrics::AgentBusMetrics;
 pub use metrics::InMemoryMetrics;
 pub use metrics::NoopMetrics;
 pub use metrics::PrefixedMetrics;
+pub use observe::Observability;
 pub use observe::Observed;
 pub use observe::ObservedCall;
 pub use payload_types::PayloadType;

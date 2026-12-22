@@ -8,6 +8,7 @@
 use std::path::Path;
 use std::rc::Rc;
 
+use agentbus_api::Observability;
 use agentbus_api::RequestGate;
 use agentbus_api::WriteOnceSpace;
 use agentbus_conditional_write_space::FlaggedWriteOnceSpace;
@@ -76,9 +77,11 @@ impl ChanneledAgentBusFactory for CoreAgentBusFactory {
             ParsedBackend::Memory => {
                 let space = ObservableWriteOnceSpace::new(
                     InMemoryWriteOnceSpace::new(WindowedSequencer::WINDOW_SIZE),
-                    make_metrics()?,
-                    logger_factory()?,
-                    env.clone(),
+                    Observability {
+                        metrics: make_metrics()?,
+                        logger: logger_factory()?,
+                        environment: env.clone(),
+                    },
                 );
                 Ok(build_write_once_bus(space, env, gate))
             }
@@ -98,9 +101,11 @@ impl ChanneledAgentBusFactory for CoreAgentBusFactory {
                 );
                 let space = ObservableWriteOnceSpace::new(
                     space,
-                    make_metrics()?,
-                    logger_factory()?,
-                    env.clone(),
+                    Observability {
+                        metrics: make_metrics()?,
+                        logger: logger_factory()?,
+                        environment: env.clone(),
+                    },
                 );
                 Ok(build_write_once_bus(space, env, gate))
             }
