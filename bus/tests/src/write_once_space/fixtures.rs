@@ -15,7 +15,6 @@ use agentbus_api::FencedConditionalWriteSpace;
 use agentbus_api::RetryConfig;
 use agentbus_api::WriteOnceSpace;
 use agentbus_conditional_write_space::FencedWriteOnceSpace;
-use agentbus_conditional_write_space::FlaggedWriteOnceSpace;
 use agentbus_conditional_write_space::ViewFactory;
 use agentbus_conditional_write_space::WriteOnceSpaceAdapter;
 use agentbus_write_cache::InMemoryWriteCacheStorage;
@@ -32,6 +31,9 @@ use crate::fixtures::SimulatorFixture;
 use crate::simulator::Simulator;
 use crate::write_cache::fixtures::WriteCacheTestFixture;
 use crate::write_cache::fixtures::in_memory_cache_factory;
+
+mod hybrid;
+pub use hybrid::HybridWriteOnceSpace;
 
 /// The `WriteOnceSpace`-specific view of a fixture: a `ConformanceFixture` whose
 /// `Impl` is a `WriteOnceSpace`. Backends implement `ConformanceFixture`; the
@@ -178,9 +180,8 @@ where
 }
 
 /// Runs the write-once conformance contract against fenced and plain writers
-/// sharing conditional storage, as during the `enable_fenced_write_once_space`
-/// rollout. Successive clients alternate between a fenced writer and a plain
-/// one, starting with a fenced one.
+/// sharing conditional storage. Successive clients alternate between a fenced
+/// writer and a plain one, starting with a fenced one.
 pub struct HybridWriteOnceSpaceFixture<F> {
     inner: F,
     retry: RetryConfig,
@@ -192,7 +193,7 @@ where
     F: ConditionalWriteSpaceTestFixture<Impl: FencedConditionalWriteSpace>,
 {
     type Env = F::Env;
-    type Impl = RetryingWriteOnceSpace<FlaggedWriteOnceSpace<F::Impl, F::Env>, F::Env>;
+    type Impl = RetryingWriteOnceSpace<HybridWriteOnceSpace<F::Impl, F::Env>, F::Env>;
 
     fn get_env(&self) -> Rc<Self::Env> {
         self.inner.get_env()
@@ -208,13 +209,13 @@ where
         {
             let cache_factory =
                 in_memory_cache_factory(inner.clone(), InMemoryWriteCacheStorage::new(env.clone()));
-            FlaggedWriteOnceSpace::Fenced(FencedWriteOnceSpace::new(
+            HybridWriteOnceSpace::Fenced(FencedWriteOnceSpace::new(
                 inner,
                 ViewFactory::new(cache_factory, |_| None),
                 env.clone(),
             ))
         } else {
-            FlaggedWriteOnceSpace::Plain(WriteOnceSpaceAdapter::new(inner))
+            HybridWriteOnceSpace::Plain(WriteOnceSpaceAdapter::new(inner))
         };
         RetryingWriteOnceSpace::new(space, env, self.retry)
     }

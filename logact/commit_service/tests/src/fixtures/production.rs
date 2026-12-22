@@ -15,7 +15,6 @@ use std::rc::Rc;
 
 use agentbus_api::Environment;
 use agentbus_api::ExtremelyUnsafeNoOpGate;
-use agentbus_api::FeatureFlags;
 use agentbus_api::NoopLogger;
 use agentbus_api::RealEnvironment;
 use agentbus_tests::BusProductionShape;
@@ -91,12 +90,7 @@ impl ConformanceFixture for FeatureFlagProductionFixture {
 
     fn create_impl(&self) -> Self::Impl {
         let env = self.get_env();
-        let FeatureFlags {
-            enable_commit_buffering: buffering,
-            enable_fenced_write_once_space: _,
-            enable_metadata_keys_without_ttl: _,
-            enable_write_cache: _,
-        } = env.feature_flags();
+        let buffering = env.feature_flags().enable_commit_buffering;
         let bus = self.bus_fixture.create_impl();
         let storage = self.storage.clone();
         let policy = self.policy.clone();

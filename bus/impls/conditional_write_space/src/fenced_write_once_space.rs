@@ -19,7 +19,9 @@ use agentbus_api::WriteCache;
 use agentbus_api::WriteOnceError;
 use agentbus_api::WriteOnceResult;
 use agentbus_api::WriteOnceSpace;
+use agentbus_write_cache::InMemoryWriteCache;
 use anyhow::anyhow;
+use anyhow::bail;
 use bytes::Bytes;
 use futures_intrusive::sync::LocalMutex;
 use lru::LruCache;
@@ -73,6 +75,20 @@ impl<C: Clone, W, E> Clone for FencedWriteOnceSpace<C, W, E> {
             environment: self.environment.clone(),
             views: self.views.clone(),
         }
+    }
+}
+
+impl<C, E> FencedWriteOnceSpace<C, InMemoryWriteCache<C>, E> {
+    /// Builds a fenced space whose views use backing storage directly.
+    pub fn without_write_cache(backing_cws: C, environment: Rc<E>) -> Self {
+        Self::new(
+            backing_cws,
+            ViewFactory::new(
+                |_| bail!("cache-backed fences are unsupported by the default write-once space"),
+                |_| None,
+            ),
+            environment,
+        )
     }
 }
 

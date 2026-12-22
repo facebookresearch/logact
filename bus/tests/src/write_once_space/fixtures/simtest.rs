@@ -13,7 +13,8 @@ use std::time::Duration;
 use agentbus_api::Environment;
 use agentbus_api::FeatureFlags;
 use agentbus_api::WriteOnceSpace;
-use agentbus_conditional_write_space::FlaggedWriteOnceSpace;
+use agentbus_conditional_write_space::FencedWriteOnceSpace;
+use agentbus_write_cache::InMemoryWriteCache;
 use agentbus_writeonce::CachingWriteOnceSpace;
 use agentbus_writeonce::ChanneledWriteOnceSpace;
 use agentbus_writeonce::InMemoryWriteOnceSpace;
@@ -158,22 +159,20 @@ where
 
 /// The write-once space each production server builds over durable storage,
 /// modeled with an in-memory conditional-write space: `CachingWriteOnceSpace`,
-/// with production's default limits, over `WriteOnceSpaceAdapter` over that
-/// space. Each `create_impl` is a separate server's cache; only the space is
-/// shared.
+/// with production's default limits, over a fenced space. Each `create_impl`
+/// builds a separate server's cache and views over the shared backing space.
 pub struct SpaceProductionShape {
     inner: WriteOnceAdapterFixture<InMemoryConditionalWriteSpaceFixture>,
     ttl: Option<Duration>,
 }
 
+type SimulatedStorage = <InMemoryConditionalWriteSpaceFixture as ConformanceFixture>::Impl;
+
 impl ConformanceFixture for SpaceProductionShape {
     type Env = Simulator;
     type Impl = CachingWriteOnceSpace<
         RetryingWriteOnceSpace<
-            FlaggedWriteOnceSpace<
-                <InMemoryConditionalWriteSpaceFixture as ConformanceFixture>::Impl,
-                Simulator,
-            >,
+            FencedWriteOnceSpace<SimulatedStorage, InMemoryWriteCache<SimulatedStorage>, Simulator>,
             Simulator,
         >,
     >;
@@ -185,7 +184,7 @@ impl ConformanceFixture for SpaceProductionShape {
     fn create_impl(&self) -> Self::Impl {
         let env = self.inner.get_env();
         let space = RetryingWriteOnceSpace::new(
-            FlaggedWriteOnceSpace::from_feature_flags(self.inner.inner.create_impl(), env.clone()),
+            FencedWriteOnceSpace::without_write_cache(self.inner.inner.create_impl(), env.clone()),
             env,
             self.inner.retry,
         );
