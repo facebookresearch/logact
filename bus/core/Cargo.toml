@@ -7,7 +7,6 @@ authors = ["Meta"]
 edition = "2024"
 repository = "https://github.com/facebookresearch/logact"
 license = "MIT"
-autobins = false
 
 [dependencies]
 agent_bus_proto-rust = { path = "../proto" }
@@ -16,15 +15,11 @@ agentbus_observable = { version = "0.1.0", path = "../impls/observable" }
 anyhow = "1.0.105"
 async-trait = "0.1.92"
 channeled_svc_agentbus = { version = "0.1.0", path = "../channeled/agentbus" }
-clap = { version = "4.6.10", features = ["derive", "env", "string", "unicode", "wrap_help"] }
 futures = { version = "0.3.34", features = ["async-await", "compat"] }
 llm-voter-proto-rust = { path = "../voters/llm/proto" }
 rule-based-voter-proto-rust = { path = "../voters/rule-based/proto" }
 serde = { version = "1.0.230", features = ["derive", "rc"] }
-signal-hook = "0.4.6"
-signal-hook-tokio = { version = "0.4.0", features = ["futures-v0_3"] }
 thiserror = "2.0.21"
-tokio = { version = "1.55.0", features = ["full", "test-util", "tracing"] }
 tonic = { version = "0.14.11", features = ["codegen", "gzip", "tls-native-roots", "tls-ring", "tls-webpki-roots", "transport"] }
 tracing = { version = "0.1.45", features = ["attributes", "valuable"] }
 tracing-glog = { version = "0.4.1", features = ["ansi", "tracing-log"] }
