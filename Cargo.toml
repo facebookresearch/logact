@@ -33,7 +33,6 @@ members = [
   "logact/commit_service/cli",
   "logact/commit_service/common_engine",
   "logact/commit_service/common_engine/tests",
-  "logact/commit_service/core",
   "logact/commit_service/grpc",
   "logact/commit_service/grpc/local_server",
   "logact/commit_service/grpc/proto",

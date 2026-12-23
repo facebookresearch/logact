@@ -6,14 +6,12 @@
  */
 
 //! The commit service as production servers build it, with in-memory stand-ins
-//! for durable storage. Like the server, each replica reads the environment's feature
-//! flags to pick buffering and runs behind the `channeled_svc` `ChanneledCommitService`
-//! over a bus behind its own `channeled_svc` channel, with gates that admit
-//! every request.
+//! for durable storage. Each replica runs behind a `channeled_svc` commit service
+//! channel over a bus behind its own `channeled_svc` channel, with gates that
+//! admit every request.
 
 use std::rc::Rc;
 
-use agentbus_api::Environment;
 use agentbus_api::ExtremelyUnsafeNoOpGate;
 use agentbus_api::NoopLogger;
 use agentbus_api::RealEnvironment;
@@ -22,13 +20,11 @@ use agentbus_tests::fixtures::TailWindowFixture;
 use anyhow::Context as _;
 use anyhow::Result;
 use conformance::TestConfig;
-use logact_commit_service_api::CommitSvc;
 use logact_commit_service_channeled::ChanneledCommitService;
 use logact_commit_service_common_engine::CachingStorage;
 use logact_commit_service_common_engine::DelegatingVoterFactory;
 use logact_commit_service_common_engine_tests::fixtures::EnvStorageFixture;
 use logact_commit_service_common_engine_tests::fixtures::ScopedStorageFixture;
-use logact_commit_service_core::BufferingCommitService;
 use logact_commit_service_replay::BackgroundCheckpoints;
 use logact_commit_service_replay::CheckpointStore as _;
 use logact_commit_service_replay::ReplayCommitService;
@@ -51,36 +47,18 @@ type PolicyController = <PolicyProvider as TestPolicyProvider>::Controller;
 type VoterFactory = DelegatingVoterFactory<NoopLogger, RealEnvironment>;
 
 /// Requests routed across replicas, as production routes them.
-pub type CommitServiceProductionShape = RandomRoutingFixture<FeatureFlagProductionFixture>;
+pub type CommitServiceProductionShape = RandomRoutingFixture<ProductionCommitServiceFixture>;
 
 /// Each `create_impl` is one production server: a [`BusProductionShape`] bus
-/// stack, its own engine cache over the one shared scoped engine storage, and
-/// the service the simulator's feature flags select.
-pub struct FeatureFlagProductionFixture {
+/// stack and its own engine cache over the shared scoped engine storage.
+pub struct ProductionCommitServiceFixture {
     bus_fixture: BusProductionShape,
     storage: Rc<EngineStorage>,
     policy: PolicyProvider,
     policy_controller: PolicyController,
 }
 
-/// Runs the service `make_service` builds behind a channel, serializing commit
-/// intentions per bus if `buffering` is set.
-fn channeled<S: CommitSvc + 'static>(
-    env: Rc<Simulator>,
-    bus: Bus,
-    buffering: bool,
-    make_service: impl FnOnce(Bus) -> S + 'static,
-) -> ChanneledCommitService<Bus> {
-    let service = make_service(bus.clone());
-    if buffering {
-        let service = BufferingCommitService::new(service);
-        ChanneledCommitService::spawn_on(env, bus, service, ExtremelyUnsafeNoOpGate)
-    } else {
-        ChanneledCommitService::spawn_on(env, bus, service, ExtremelyUnsafeNoOpGate)
-    }
-}
-
-impl ConformanceFixture for FeatureFlagProductionFixture {
+impl ConformanceFixture for ProductionCommitServiceFixture {
     type Env = Simulator;
     type Impl = ChanneledCommitService<Bus>;
 
@@ -90,7 +68,6 @@ impl ConformanceFixture for FeatureFlagProductionFixture {
 
     fn create_impl(&self) -> Self::Impl {
         let env = self.get_env();
-        let buffering = env.feature_flags().enable_commit_buffering;
         let bus = self.bus_fixture.create_impl();
         let storage = self.storage.clone();
         let policy = self.policy.clone();
@@ -100,14 +77,14 @@ impl ConformanceFixture for FeatureFlagProductionFixture {
             ENGINE_CACHE,
         )));
         let checkpoints = BackgroundCheckpoints::new(checkpoints, env.clone());
-        channeled(env, bus, buffering, move |bus| {
-            ReplayCommitService::new(bus, VoterFactory::default(), policy, checkpoints)
-                .with_speculative_decisions(true)
-        })
+        let service =
+            ReplayCommitService::new(bus.clone(), VoterFactory::default(), policy, checkpoints)
+                .with_speculative_decisions(true);
+        ChanneledCommitService::spawn_on(env, bus, service, ExtremelyUnsafeNoOpGate)
     }
 }
 
-impl SimulatorFixture for FeatureFlagProductionFixture {
+impl SimulatorFixture for ProductionCommitServiceFixture {
     fn new(simulator: Simulator) -> Self {
         Self::try_new_with_config(simulator, &TestConfig::default())
             .expect("the default config should be valid")
@@ -126,7 +103,7 @@ impl SimulatorFixture for FeatureFlagProductionFixture {
     }
 }
 
-impl CheckpointFixture for FeatureFlagProductionFixture {
+impl CheckpointFixture for ProductionCommitServiceFixture {
     /// The replay service's checkpoint record in the shared engine storage.
     async fn checkpoint_position(&self, _service: &Self::Impl, bus_id: &str) -> Result<i64> {
         let checkpoint = StorageCheckpoints::new(self.storage.clone())
@@ -144,7 +121,7 @@ impl CheckpointFixture for FeatureFlagProductionFixture {
     }
 }
 
-impl DeciderPolicyFixture for FeatureFlagProductionFixture {
+impl DeciderPolicyFixture for ProductionCommitServiceFixture {
     type Controller = PolicyController;
 
     fn policy_controller(&self) -> Self::Controller {

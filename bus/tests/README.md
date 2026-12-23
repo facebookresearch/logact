@@ -95,18 +95,15 @@ hand-written and is emitted per fixture from `sim_tests.rs`. (The multi-node
 
 Benchmarks are scenarios in `gated_counter/src/scenarios/benchmark.rs`, pinned
 with `#[scenario_for]` to `CommitServiceProductionShape`, which builds the
-commit service as production servers do from the simulator's feature flags.
+commit service as production servers do.
 `run_benchmark_independent_buses_concurrent` runs four counter clients on each
 of three buses, with up to 50 ms injected per storage hop and 0.99 stickiness,
 and prints the completed operations' mean and p99 latency, measured to each
-commit's response rather than to the read that computes the counter's value. CI runs it with
-production's default flags.
+commit's response rather than to the read that computes the counter's value.
 
 `logact/commit_service/tests:sim_benchmark` runs any gated-counter scenario on
 any fixture it runs on, exactly as its simtest does, once per seed. Options
-override the scenario's annotation and the feature flags
-(`--no-buffering`); `--list` shows the fixtures and
-scenarios:
+override the scenario's annotation. `--list` shows the fixtures and scenarios:
 
 ```bash
 buck2 run @fbcode//mode/opt fbcode//msl_infra/experimental/agentic/logact/commit_service/tests:sim_benchmark -- \

@@ -13,7 +13,6 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use agentbus_api::feature_flags::FeatureFlags;
 use agentbus_simulator::Simulator;
 use agentbus_tests::fixtures::simtest::FaultInjectingFixture;
 use agentbus_tests::fixtures::simtest::SimpleMemoryFixture;
@@ -65,9 +64,6 @@ struct Args {
     max_iterations: Option<usize>,
     #[arg(long)]
     ttl_ms: Option<u64>,
-    /// Don't serialize commit intentions per bus.
-    #[arg(long)]
-    no_buffering: bool,
     /// List the fixtures and scenarios.
     #[arg(long)]
     list: bool,
@@ -113,20 +109,12 @@ where
     F: SimulatorFixture + ConformanceFixture<Env = Simulator> + 'static,
     S: AsyncFnOnce(&F) -> Result<()> + 'static,
 {
-    let flags = FeatureFlags {
-        enable_commit_buffering: !args.no_buffering,
-        ..FeatureFlags::default()
-    };
-    eprintln!("{flags:?}");
     for iteration in 0..args.iterations {
         let seed = args.seed.wrapping_add(iteration);
         eprintln!("Run {}/{}, seed: {seed}", iteration + 1, args.iterations);
         run_sim_scenario(
             seed,
-            |simulator| {
-                simulator.set_feature_flags(flags);
-                try_new_fixture::<F>(simulator, config)
-            },
+            |simulator| try_new_fixture::<F>(simulator, config),
             scenario(),
         )
         .with_context(|| format!("failed at seed {seed}"))?;

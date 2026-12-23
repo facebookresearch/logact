@@ -10,8 +10,6 @@
 /// Feature flags for AgentBus and commit-service components.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FeatureFlags {
-    /// Serialize commit intentions per bus.
-    pub enable_commit_buffering: bool,
     /// Retain storage metadata keys without a TTL. Enable only after the
     /// backend permits non-expiring metadata writes.
     pub enable_metadata_keys_without_ttl: bool,
@@ -23,7 +21,6 @@ pub struct FeatureFlags {
 impl Default for FeatureFlags {
     fn default() -> Self {
         Self {
-            enable_commit_buffering: true,
             enable_metadata_keys_without_ttl: false,
             enable_write_cache: false,
         }

@@ -10,7 +10,7 @@
 //! `ReplayCommitService` runs over the AgentBus sim matrix once per checkpoint
 //! store, reusing agentbus's `agentbus_fixtures!` registry (with a forwarded
 //! callback) so the matrix stays in one place, and once more with a lease-based
-//! policy provider. Channeled, buffered, random-routing and observable stacks
+//! policy provider. Channeled, random-routing and observable stacks
 //! wrap replay services over the simple in-memory bus. The standalone
 //! `InMemCommitService` runs as a single fixture. The local gRPC and SQLite stack
 //! runs in the integration suite. `define_driver!` calls
@@ -26,8 +26,7 @@ macro_rules! commit_service_fixtures {
             grpc_sqlite,
             integration
         ] $(, $ctx)?);
-        // The commit service as production builds it from the simulator's
-        // feature flags; the defaults are production's.
+        // The commit service as production builds it.
         $cb!([$crate::fixtures::CommitServiceProductionShape, production_shape, sim] $(, $ctx)?);
         // The `channeled_svc` frontend over the simple in-memory bus, and in the
         // production topology with the bus behind its own `channeled_svc` channel.
@@ -61,26 +60,6 @@ macro_rules! commit_service_fixtures {
             [
                 $crate::fixtures::ChanneledSvcCommitServiceFixture<$crate::fixtures::ReplayCommitServiceFixture<agentbus_tests::fixtures::simtest::BusChanneledSvc, $crate::fixtures::replay::SharedStorage>>,
                 channeled_svc_replay_shared_channeled_svc_bus,
-                sim
-            ]
-            $(, $ctx)?
-        );
-        $cb!(
-            [
-                $crate::fixtures::BufferingCommitServiceFixture<$crate::fixtures::ReplayCommitServiceFixture<FaultInjectingFixture<SimpleMemoryFixture>, $crate::fixtures::SharedStorage>>,
-                buffered_replay_simple_memory,
-                sim
-            ]
-            $(, $ctx)?
-        );
-        // Buffered replay replicas behind a router. Clients of a bus mostly
-        // reach its home replica, so they contend in that replica's queues.
-        $cb!(
-            [
-                $crate::fixtures::RandomRoutingFixture<
-                    $crate::fixtures::BufferingCommitServiceFixture<$crate::fixtures::ReplayCommitServiceFixture<FaultInjectingFixture<SimpleMemoryFixture>, $crate::fixtures::SharedStorage>>,
-                >,
-                random_routing_buffered_replay_simple_memory,
                 sim
             ]
             $(, $ctx)?

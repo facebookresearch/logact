@@ -44,7 +44,6 @@ use rule_based_voter_proto_rust::rule_based_voter::VoterRuleMatchType;
 
 use crate::simulator::Simulator;
 
-pub mod buffering;
 pub mod buggy_stale_position;
 pub mod channeled_svc;
 pub mod grpc;
@@ -55,7 +54,6 @@ pub mod production;
 pub mod random_routing;
 pub mod replay;
 
-pub use buffering::BufferingCommitServiceFixture;
 pub use buggy_stale_position::BuggyStalePositionCommitServiceFixture;
 pub use channeled_svc::ChanneledSvcCommitServiceFixture;
 pub use conformance::ConformanceFixture;
