@@ -237,8 +237,9 @@ mod defs {
     /// Writers race to write the same addresses of one space, some of which
     /// already hold a value. Every address keeps its first value: writes to an
     /// occupied address leave it unchanged. At most one writer can get a
-    /// success reply for each free address. If none does, the stored value
-    /// must come from a write with an ambiguous reply.
+    /// success reply for each free address. If none does, the address holds a
+    /// value from a write with an ambiguous reply, or no value if every write
+    /// to it was ambiguous.
     #[scenario(sim_only, latency_ms = 20)]
     pub async fn run_each_address_keeps_its_first_value_under_contention<F>(
         fixture: &F,
@@ -293,11 +294,16 @@ mod defs {
                 [] if address < OCCUPIED => format!("first:{address}"),
                 [writer] if address >= OCCUPIED => format!("{writer}:{address}"),
                 [] => {
-                    ensure!(
-                        winners.iter().any(|(writer, _, ambiguous)| {
-                            ambiguous.contains(&address)
-                                && stored == Some(Bytes::from(format!("{writer}:{address}")))
+                    let explained = match &stored {
+                        None => winners
+                            .iter()
+                            .all(|(_, _, ambiguous)| ambiguous.contains(&address)),
+                        Some(value) => winners.iter().any(|(writer, _, ambiguous)| {
+                            ambiguous.contains(&address) && *value == format!("{writer}:{address}")
                         }),
+                    };
+                    ensure!(
+                        explained,
                         "no successful or ambiguous write explains {stored:?} at {address}"
                     );
                     continue;
