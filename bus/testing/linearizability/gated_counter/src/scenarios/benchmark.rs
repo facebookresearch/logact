@@ -41,7 +41,8 @@ mod defs {
         suffix = commit_service_production_shape,
         sim_only,
         latency_ms = 50,
-        sticky = 0.99
+        sticky = 0.99,
+        retry
     )]
     pub async fn run_benchmark_independent_buses_concurrent<F>(fixture: &F) -> Result<()>
     where
