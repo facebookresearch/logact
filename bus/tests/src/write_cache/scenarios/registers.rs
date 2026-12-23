@@ -1049,7 +1049,7 @@ mod defs {
 
     /// Payload expiry cannot make a pending duplicate fail persistence when its
     /// retained version still protects the address under the same live fence.
-    #[scenario(sim_only, ttl_ms = 100, metadata_keys_without_ttl)]
+    #[scenario(sim_only, ttl_ms = 100)]
     pub async fn run_cache_flush_reclaims_address_after_payload_expiry<F>(fixture: &F) -> Result<()>
     where
         F: WriteCacheTestFixture + ConformanceFixture<Env = Simulator>,

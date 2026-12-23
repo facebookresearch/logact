@@ -365,33 +365,5 @@ mod defs {
         futures::try_join!(writes, reads)?;
         Ok(())
     }
-
-    /// With a fence TTL shorter than the network latency, every fence expires
-    /// before its write lands. The write must still give up quickly, with a
-    /// retryable error.
-    #[scenario(sim_only, ttl_ms = 1, latency_ms = 100)]
-    pub async fn run_a_write_whose_fence_keeps_expiring_gives_up<F>(fixture: &F) -> Result<()>
-    where
-        F: WriteOnceSpaceTestFixture<Env = Simulator>,
-    {
-        let env = fixture.get_env();
-        let started = env.with_clock(|clock| clock.monotonic_time());
-        let result = fixture
-            .create_impl()
-            .write("bus", 0, Bytes::from("value"))
-            .await;
-        let elapsed = env
-            .with_clock(|clock| clock.monotonic_time())
-            .duration_since(started);
-        ensure!(
-            matches!(result, Ok(()) | Err(WriteOnceError::BackendUnavailable(_))),
-            "unexpected result {result:?}"
-        );
-        ensure!(
-            elapsed <= Duration::from_secs(2),
-            "the write took {elapsed:?} to give up"
-        );
-        Ok(())
-    }
 }
 pub use defs::*;

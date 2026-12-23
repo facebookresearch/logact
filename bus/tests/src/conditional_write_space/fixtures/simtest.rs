@@ -47,9 +47,8 @@ impl SimulatorFixture for InMemoryConditionalWriteSpaceFixture {
 
     fn try_new_with_config(simulator: Simulator, config: &TestConfig) -> Result<Self> {
         let env = Rc::new(simulator);
-        // Metadata survives unless the scenario explicitly requests expiry.
         env.set_feature_flags(FeatureFlags {
-            enable_metadata_keys_without_ttl: config.metadata_keys_without_ttl.unwrap_or(true),
+            enable_metadata_keys_without_ttl: true,
             ..env.feature_flags()
         });
         let space = match config.ttl {
@@ -58,7 +57,7 @@ impl SimulatorFixture for InMemoryConditionalWriteSpaceFixture {
             }
             None => InMemoryConditionalWriteSpace::new(env.clone(), TEST_WINDOW_SIZE),
         }
-        .with_metadata_keys_without_ttl(env.feature_flags().enable_metadata_keys_without_ttl);
+        .with_metadata_keys_without_ttl(true);
         Ok(Self {
             space: LatencyWrapper::new(space, env.clone()),
             env,

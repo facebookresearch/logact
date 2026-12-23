@@ -180,7 +180,7 @@ mod defs {
     /// All payloads expire, yet both an existing bus and a fresh server must
     /// retain the tail and append at new positions. Filtered reads cannot skip
     /// expired history or turn it into an empty successful response.
-    #[scenario(sim_only, ttl_ms = 1000, metadata_keys_without_ttl, retry)]
+    #[scenario(sim_only, ttl_ms = 1000, retry)]
     pub async fn run_test_payload_expiry_preserves_tail<F>(fixture: &F) -> Result<()>
     where
         F: TailWindowFixture<Env = Simulator>,
@@ -267,7 +267,7 @@ mod defs {
     /// The production storage wrappers must preserve the specific storage cause
     /// alongside the public bus history-loss error. Other bus implementations
     /// need only satisfy the public contract tested above.
-    #[scenario_for(agentbus_tests::fixtures::simtest::BusProductionShape, suffix = expired_data_cause, sim_only, ttl_ms = 1000, metadata_keys_without_ttl, retry)]
+    #[scenario_for(agentbus_tests::fixtures::simtest::BusProductionShape, suffix = expired_data_cause, sim_only, ttl_ms = 1000, retry)]
     pub async fn run_test_expired_data_preserves_bus_error_cause<F>(fixture: &F) -> Result<()>
     where
         F: TailWindowFixture<Env = Simulator>,

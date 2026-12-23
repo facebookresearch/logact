@@ -894,7 +894,7 @@ mod defs {
     }
 
     /// The fence's version and metadata-only payload survive entry TTLs.
-    #[scenario(sim_only, ttl_ms = 100, metadata_keys_without_ttl = true)]
+    #[scenario(sim_only, ttl_ms = 100)]
     pub async fn run_test_fence_survives_payload_expiry<F>(fixture: &F) -> Result<()>
     where
         F: ConditionalWriteSpaceTestFixture<Env = Simulator, Impl: FencedConditionalWriteSpace>,
@@ -910,6 +910,10 @@ mod defs {
         ));
         env.sleep(Duration::from_millis(120)).await;
         let mut fresh = fixture.create_impl();
+        assert!(matches!(
+            fresh.read(DEFAULT_SPACE, 0).await,
+            Err(ConditionalWriteError::DataExpired(0))
+        ));
         assert_eq!(fresh.read_fence(DEFAULT_SPACE).await?, Some(fence.clone()));
         assert!(matches!(
             fresh
@@ -928,7 +932,7 @@ mod defs {
 
     /// Versions remain conditional-write guards after payload expiry. Fence
     /// payloads contain coordination metadata and must survive too.
-    #[scenario(sim_only, ttl_ms = 100, metadata_keys_without_ttl)]
+    #[scenario(sim_only, ttl_ms = 100)]
     pub async fn run_test_retained_metadata_after_payload_expiry<F>(fixture: &F) -> Result<()>
     where
         F: ConditionalWriteSpaceTestFixture<Env = Simulator, Impl: FencedConditionalWriteSpace>,

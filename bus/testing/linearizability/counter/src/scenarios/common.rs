@@ -22,7 +22,6 @@ mod defs {
     use linearizability::object::LinearizabilityImplementation;
     use linearizability::object::LinearizableObject;
     use linearizability::object::run_linearizability_test;
-    use logact_commit_service_api::CommitError;
     use logact_commit_service_tests::fixtures::DeciderPolicyFixture;
 
     use crate::commit_service::CommitServiceCounter;
@@ -210,19 +209,7 @@ mod defs {
         execute_counter_with_denials(fixture.inner()).await
     }
 
-    /// A fresh server refuses expired history with either metadata lifetime.
-    #[scenario_for(
-        counter_suite::fixtures::CommitServiceCounterFixture<
-            logact_commit_service_tests::fixtures::ReplayCommitServiceFixture<
-                agentbus_tests::SpaceInMemoryV2Windowed,
-                logact_commit_service_tests::fixtures::SharedStorage,
-            >
-        >,
-        suffix = replay_space_in_memory,
-        sim_only,
-        ttl_ms = 2592000000,
-        metadata_keys_without_ttl = false
-    )]
+    /// A fresh server refuses expired history even when the bus tail survives.
     #[scenario_for(
         counter_suite::fixtures::CommitServiceCounterFixture<
             logact_commit_service_tests::fixtures::ReplayCommitServiceFixture<
@@ -232,8 +219,7 @@ mod defs {
         >,
         suffix = replay_space_in_memory_retained_metadata,
         sim_only,
-        ttl_ms = 2592000000,
-        metadata_keys_without_ttl = true
+        ttl_ms = 2592000000
     )]
     pub async fn run_new_server_after_ttl_expiry<F>(fixture: &F) -> Result<()>
     where
@@ -275,29 +261,15 @@ mod defs {
                 CounterOperation::Increment,
             ))
             .await
-            .expect_err("a new server must reject positions reused after TTL expiry");
-        if fixture
-            .get_env()
-            .feature_flags()
-            .enable_metadata_keys_without_ttl
-        {
-            assert!(
-                error.chain().any(|cause| matches!(
-                    cause.downcast_ref::<AgentBusError>(),
-                    Some(AgentBusError::PositionNotFound(expired))
-                        if matches!(expired.downcast_ref::<WriteOnceError>(), Some(WriteOnceError::DataExpired(0)))
-                )),
-                "expected expired data at address 0, got {error:#}"
-            );
-        } else {
-            assert!(
-                error.chain().any(|cause| matches!(
-                    cause.downcast_ref::<CommitError>(),
-                    Some(CommitError::BusDataLoss(_))
-                )),
-                "expected BusDataLoss, got {error:#}"
-            );
-        }
+            .expect_err("a new server must reject expired history");
+        assert!(
+            error.chain().any(|cause| matches!(
+                cause.downcast_ref::<AgentBusError>(),
+                Some(AgentBusError::PositionNotFound(expired))
+                    if matches!(expired.downcast_ref::<WriteOnceError>(), Some(WriteOnceError::DataExpired(0)))
+            )),
+            "expected expired data at address 0, got {error:#}"
+        );
         Ok(())
     }
 }

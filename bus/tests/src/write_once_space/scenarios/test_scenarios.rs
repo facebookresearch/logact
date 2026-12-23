@@ -239,72 +239,9 @@ mod defs {
         Ok(())
     }
 
-    async fn assert_ttl_state<W: WriteOnceSpace>(
-        space: &W,
-        expected: [Option<&'static str>; 5],
-        tail: u64,
-    ) -> Result<()> {
-        for (address, value) in (0..).zip(expected) {
-            assert_eq!(
-                space.read(DEFAULT_SPACE, address).await?,
-                value.map(Bytes::from),
-                "address {address}"
-            );
-        }
-        assert_eq!(space.tail(DEFAULT_SPACE).await?.contiguous_tail, tail);
-        Ok(())
-    }
-
-    /// Expired writes read as empty and can be rewritten, while live ones still
-    /// conflict. Tail can find an expired address within the configured window.
-    // Keep legacy version-expiry coverage on backing-only writers during rollout.
-    #[scenario_for(agentbus_tests::write_once_space::fixtures::simtest::InMemoryWriteOnceSpaceFixture, suffix = wos_in_memory, sim_only, ttl_ms = 100, metadata_keys_without_ttl = false)]
-    #[scenario_for(agentbus_tests::write_once_space::fixtures::WriteOnceAdapterFixture<agentbus_tests::conditional_write_space::fixtures::simtest::InMemoryConditionalWriteSpaceFixture>, suffix = wos_in_memory_adapter, sim_only, ttl_ms = 100, metadata_keys_without_ttl = false)]
-    #[scenario_for(agentbus_tests::write_once_space::fixtures::simtest::CachingWriteOnceSpaceFixture, suffix = wos_caching, sim_only, ttl_ms = 100, metadata_keys_without_ttl = false)]
-    #[scenario_for(agentbus_tests::write_once_space::fixtures::simtest::ChanneledWriteOnceSpaceFixture, suffix = wos_channeled, sim_only, ttl_ms = 100, metadata_keys_without_ttl = false)]
-    #[scenario_for(agentbus_tests::write_once_space::fixtures::simtest::SpaceProductionShape, suffix = wos_production_shape, sim_only, ttl_ms = 100, metadata_keys_without_ttl = false)]
-    pub async fn run_test_ttl_expiry<F>(fixture: &F) -> Result<()>
-    where
-        F: WriteOnceSpaceTestFixture<Env = Simulator>,
-    {
-        let env = fixture.get_env();
-        assert!(!env.feature_flags().enable_metadata_keys_without_ttl);
-        let mut space = fixture.create_impl();
-        for address in 0..3 {
-            space
-                .write(DEFAULT_SPACE, address, Bytes::from("a"))
-                .await?;
-        }
-        assert_ttl_state(&space, [Some("a"), Some("a"), Some("a"), None, None], 3).await?;
-
-        env.sleep(Duration::from_millis(60)).await;
-        space.write(DEFAULT_SPACE, 3, Bytes::from("b")).await?;
-        assert_ttl_state(
-            &space,
-            [Some("a"), Some("a"), Some("a"), Some("b"), None],
-            4,
-        )
-        .await?;
-
-        env.sleep(Duration::from_millis(60)).await;
-        assert_ttl_state(&space, [None, None, None, Some("b"), None], 0).await?;
-        space.write(DEFAULT_SPACE, 0, Bytes::from("c")).await?;
-        assert!(matches!(
-            space.write(DEFAULT_SPACE, 3, Bytes::from("d")).await,
-            Err(WriteOnceError::AddressAlreadyExists(3))
-        ));
-        assert_ttl_state(&space, [Some("c"), None, None, Some("b"), None], 1).await?;
-
-        env.sleep(Duration::from_millis(150)).await;
-        assert_ttl_state(&space, [None; 5], 0).await?;
-        space.write(DEFAULT_SPACE, 4, Bytes::from("e")).await?;
-        assert_ttl_state(&space, [None, None, None, None, Some("e")], 0).await?;
-        Ok(())
-    }
-
     /// Payload expiry must not free retained addresses or move the tail back,
     /// including when all payloads expire and a fresh client discovers the tail.
-    #[scenario(sim_only, ttl_ms = 100, metadata_keys_without_ttl, retry)]
+    #[scenario(sim_only, ttl_ms = 100, retry)]
     pub async fn run_test_retained_versions_preserve_tail_after_payload_expiry<F>(
         fixture: &F,
     ) -> Result<()>
@@ -312,7 +249,6 @@ mod defs {
         F: WriteOnceSpaceTestFixture<Env = Simulator>,
     {
         let env = fixture.get_env();
-        assert!(env.feature_flags().enable_metadata_keys_without_ttl);
         let mut writer = fixture.create_impl();
         for address in 0..3 {
             writer

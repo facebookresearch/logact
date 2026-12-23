@@ -67,16 +67,15 @@ impl ConformanceFixture for InMemoryWriteOnceSpaceFixture {
 
 /// In-memory storage whose writes expire after `ttl`, if set.
 fn in_memory_space(env: &Rc<Simulator>, config: &TestConfig) -> InMemoryWriteOnceSpace {
-    // Metadata survives unless the scenario explicitly requests expiry.
     env.set_feature_flags(FeatureFlags {
-        enable_metadata_keys_without_ttl: config.metadata_keys_without_ttl.unwrap_or(true),
+        enable_metadata_keys_without_ttl: true,
         ..env.feature_flags()
     });
     match config.ttl {
         Some(ttl) => InMemoryWriteOnceSpace::with_ttl(env.clone(), ttl, TEST_WINDOW_SIZE),
         None => InMemoryWriteOnceSpace::new(TEST_WINDOW_SIZE),
     }
-    .with_metadata_keys_without_ttl(env.feature_flags().enable_metadata_keys_without_ttl)
+    .with_metadata_keys_without_ttl(true)
 }
 
 impl SimulatorFixture for InMemoryWriteOnceSpaceFixture {
