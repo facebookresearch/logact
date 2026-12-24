@@ -14,7 +14,6 @@ use std::time::Duration;
 use agentbus_api::CachingRequestGate;
 use agentbus_api::EligibilityGate;
 use agentbus_api::RequestGate;
-use agentbus_api::RetryConfig;
 use anyhow::Result;
 use conformance::ConformanceFixture;
 use conformance::TestConfig;
@@ -24,7 +23,6 @@ use crate::eligibility::InMemoryEligibilityLookup;
 use crate::eligibility::InMemoryRequestGate;
 use crate::fixtures::SimulatorFixture;
 use crate::impls::latency_wrapper::LatencyWrapper;
-use crate::impls::retrying_request_gate::RetryingRequestGate;
 use crate::simulator::Simulator;
 
 /// The eligibility-gate view of a fixture: a `ConformanceFixture` whose `Impl`
@@ -41,23 +39,26 @@ pub trait EligibilityGateTestFixture:
     }
 }
 
-/// A gate behind the scenario's injected latency and, with `retry`, retries.
-type Backend<G> = RetryingRequestGate<LatencyWrapper<G>, Simulator>;
+/// A gate behind the scenario's injected latency.
+type Backend<G> = LatencyWrapper<G>;
 
-fn backend<G>(gate: G, env: &Rc<Simulator>, retry: RetryConfig) -> Backend<G> {
-    RetryingRequestGate::new(LatencyWrapper::new(gate, env.clone()), env.clone(), retry)
+fn backend<G>(gate: G, env: &Rc<Simulator>) -> Backend<G> {
+    LatencyWrapper::new(gate, env.clone())
 }
 
-fn retry_config(config: &TestConfig) -> Result<RetryConfig> {
+fn check_config(config: &TestConfig) -> Result<()> {
     anyhow::ensure!(config.ttl.is_none(), "eligibility decisions do not expire");
-    Ok(config.retry_config())
+    anyhow::ensure!(
+        !config.retry,
+        "gate scenarios build their own retrying gates"
+    );
+    Ok(())
 }
 
 /// Fixture for the reference `InMemoryRequestGate`.
 pub struct InMemoryRequestGateFixture {
     eligibility: InMemoryEligibilityLookup,
     env: Rc<Simulator>,
-    retry: RetryConfig,
 }
 
 impl ConformanceFixture for InMemoryRequestGateFixture {
@@ -70,7 +71,7 @@ impl ConformanceFixture for InMemoryRequestGateFixture {
 
     fn create_impl(&self) -> Self::Impl {
         let gate = InMemoryRequestGate::new(self.eligibility.clone(), [EXEMPT_SERVICE.to_owned()]);
-        backend(gate, &self.env, self.retry)
+        backend(gate, &self.env)
     }
 }
 
@@ -87,10 +88,10 @@ impl SimulatorFixture for InMemoryRequestGateFixture {
     }
 
     fn try_new_with_config(simulator: Simulator, config: &TestConfig) -> Result<Self> {
+        check_config(config)?;
         Ok(Self {
             eligibility: InMemoryEligibilityLookup::default(),
             env: Rc::new(simulator),
-            retry: retry_config(config)?,
         })
     }
 }
@@ -99,7 +100,6 @@ impl SimulatorFixture for InMemoryRequestGateFixture {
 pub struct EligibilityGateFixture {
     eligibility: InMemoryEligibilityLookup,
     env: Rc<Simulator>,
-    retry: RetryConfig,
 }
 
 impl EligibilityGateFixture {
@@ -125,7 +125,7 @@ impl ConformanceFixture for EligibilityGateFixture {
     }
 
     fn create_impl(&self) -> Self::Impl {
-        backend(self.gate(), &self.env, self.retry)
+        backend(self.gate(), &self.env)
     }
 }
 
@@ -142,16 +142,16 @@ impl SimulatorFixture for EligibilityGateFixture {
     }
 
     fn try_new_with_config(simulator: Simulator, config: &TestConfig) -> Result<Self> {
+        check_config(config)?;
         Ok(Self {
             eligibility: InMemoryEligibilityLookup::default(),
             env: Rc::new(simulator),
-            retry: retry_config(config)?,
         })
     }
 }
 
 /// Fixture for a `CachingRequestGate` over `EligibilityGateFixture`'s gate, so
-/// only cache misses pay the injected latency and retries. Each `create_impl`
+/// only cache misses pay the injected latency. Each `create_impl`
 /// is a new cache, as each process has its own cache.
 pub struct CachingEligibilityGateFixture {
     inner: EligibilityGateFixture,

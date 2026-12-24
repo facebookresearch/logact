@@ -93,6 +93,16 @@ impl TestConfig {
     }
 }
 
+/// The retry policy `retry` gives fixtures, for scenarios that build their own
+/// retrying wrappers.
+pub fn retry_config() -> RetryConfig {
+    TestConfig {
+        retry: true,
+        ..TestConfig::default()
+    }
+    .retry_config()
+}
+
 /// Builds `F` for a scenario's `config`: `latency` and `max_iterations` configure
 /// the simulator, which every latency wrapper consults, and the rest goes to the
 /// fixture.

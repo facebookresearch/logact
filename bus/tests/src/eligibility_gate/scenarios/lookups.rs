@@ -12,6 +12,7 @@ mod defs {
 
     use agentbus_api::Environment;
     use anyhow::Result;
+    use conformance::retry_config;
     use futures::StreamExt as _;
     use futures::stream;
 
@@ -19,6 +20,7 @@ mod defs {
     use crate::eligibility::InMemoryEligibilityLookup;
     use crate::eligibility::gate_decision;
     use crate::eligibility_gate::fixtures::EligibilityGateTestFixture;
+    use crate::impls::retrying_request_gate::RetryingRequestGate;
 
     fn alice_or_bob(index: usize) -> &'static str {
         if index.is_multiple_of(2) {
@@ -164,13 +166,14 @@ mod defs {
 
     /// Test that retried lookups survive network loss, while a failing service
     /// still fails.
-    #[scenario(sim_only, latency_ms = 20, loss = 0.05, retry)]
+    #[scenario(sim_only, latency_ms = 20, loss = 0.05)]
     pub async fn run_test_retried_lookups_survive_loss<F: EligibilityGateTestFixture>(
         fixture: &F,
     ) -> Result<()> {
         let eligibility = fixture.eligibility();
         eligibility.set("carol", Eligibility::Unavailable);
-        let gate = fixture.create_impl();
+        let gate =
+            RetryingRequestGate::new(fixture.create_impl(), fixture.get_env(), retry_config());
 
         for (unixname, eligible) in set_callers(&eligibility, 20) {
             assert_eq!(

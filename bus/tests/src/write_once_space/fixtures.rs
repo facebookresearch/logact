@@ -22,6 +22,7 @@ use agentbus_writeonce::RetryingWriteOnceSpace;
 use anyhow::Result;
 use conformance::ConformanceFixture;
 use conformance::TestConfig;
+use conformance::retry_config;
 use fbinit::FacebookInit;
 use rand::RngExt as _;
 
@@ -38,8 +39,20 @@ pub use hybrid::HybridWriteOnceSpace;
 /// The `WriteOnceSpace`-specific view of a fixture: a `ConformanceFixture` whose
 /// `Impl` is a `WriteOnceSpace`. Backends implement `ConformanceFixture`; the
 /// blanket impl gives them this trait for free.
-pub trait WriteOnceSpaceTestFixture: ConformanceFixture<Impl: WriteOnceSpace + 'static> {}
-impl<F: ConformanceFixture<Impl: WriteOnceSpace + 'static>> WriteOnceSpaceTestFixture for F {}
+pub trait WriteOnceSpaceTestFixture:
+    ConformanceFixture<Impl: WriteOnceSpace + Clone + 'static>
+{
+}
+impl<F: ConformanceFixture<Impl: WriteOnceSpace + Clone + 'static>> WriteOnceSpaceTestFixture
+    for F
+{
+}
+
+/// `space` behind `RetryingWriteOnceSpace`, for a scenario that retries
+/// transient failures.
+pub fn with_retries<W, E>(space: W, env: Rc<E>) -> RetryingWriteOnceSpace<W, E> {
+    RetryingWriteOnceSpace::new(space, env, retry_config())
+}
 
 /// Generic fixture that adapts any ConditionalWriteSpaceTestFixture into a
 /// WriteOnceSpaceTestFixture via WriteOnceSpaceAdapter, the bottom-most

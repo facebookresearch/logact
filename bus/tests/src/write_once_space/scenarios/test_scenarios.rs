@@ -24,6 +24,7 @@ mod defs {
 
     use crate::simulator::Simulator;
     use crate::write_once_space::fixtures::WriteOnceSpaceTestFixture;
+    use crate::write_once_space::fixtures::with_retries;
 
     const DEFAULT_SPACE: &str = "default";
 
@@ -130,8 +131,10 @@ mod defs {
     /// Test basic write then read cycle.
     #[scenario]
     pub async fn run_test_write_then_read<F: WriteOnceSpaceTestFixture>(fixture: &F) -> Result<()> {
-        let mut client = fixture.create_impl();
+        write_then_read(fixture.create_impl()).await
+    }
 
+    async fn write_then_read<S: WriteOnceSpace>(mut client: S) -> Result<()> {
         write_to_win(&mut client, DEFAULT_SPACE, 0, "hello").await?;
         let value = client.read(DEFAULT_SPACE, 0).await?;
         assert_eq!(value, Some(Bytes::from("hello")));
@@ -144,8 +147,10 @@ mod defs {
     pub async fn run_test_read_nonexistent<F: WriteOnceSpaceTestFixture>(
         fixture: &F,
     ) -> Result<()> {
-        let client = fixture.create_impl();
+        read_nonexistent(fixture.create_impl()).await
+    }
 
+    async fn read_nonexistent<S: WriteOnceSpace>(client: S) -> Result<()> {
         let value = client.read(DEFAULT_SPACE, 999).await?;
         assert_eq!(value, None);
 
@@ -157,9 +162,10 @@ mod defs {
     pub async fn run_test_read_miss_then_write<F: WriteOnceSpaceTestFixture>(
         fixture: &F,
     ) -> Result<()> {
-        let reader = fixture.create_impl();
-        let mut writer = fixture.create_impl();
+        read_miss_then_write(fixture.create_impl(), fixture.create_impl()).await
+    }
 
+    async fn read_miss_then_write<S: WriteOnceSpace>(reader: S, mut writer: S) -> Result<()> {
         assert_eq!(reader.read(DEFAULT_SPACE, 0).await?, None);
         assert_eq!(reader.read(DEFAULT_SPACE, 0).await?, None);
         write_to_win(&mut writer, DEFAULT_SPACE, 0, "later").await?;
@@ -178,9 +184,10 @@ mod defs {
     /// Test that the same address in different spaces holds independent values.
     #[scenario]
     pub async fn run_test_space_isolation<F: WriteOnceSpaceTestFixture>(fixture: &F) -> Result<()> {
-        let mut client1 = fixture.create_impl();
-        let mut client2 = fixture.create_impl();
+        space_isolation(fixture.create_impl(), fixture.create_impl()).await
+    }
 
+    async fn space_isolation<S: WriteOnceSpace>(mut client1: S, mut client2: S) -> Result<()> {
         write_to_win(&mut client1, "a", 7, "first").await?;
         assert_eq!(client2.read("b", 7).await?, None);
         write_to_win(&mut client2, "b", 7, "second").await?;
@@ -198,8 +205,10 @@ mod defs {
     pub async fn run_test_write_once_semantics<F: WriteOnceSpaceTestFixture>(
         fixture: &F,
     ) -> Result<()> {
-        let mut client = fixture.create_impl();
+        write_once_semantics(fixture.create_impl()).await
+    }
 
+    async fn write_once_semantics<S: WriteOnceSpace>(mut client: S) -> Result<()> {
         write_to_win(&mut client, DEFAULT_SPACE, 0, "first").await?;
 
         let result = client.write(DEFAULT_SPACE, 0, Bytes::from("second")).await;
@@ -215,9 +224,10 @@ mod defs {
     pub async fn run_test_different_clients<F: WriteOnceSpaceTestFixture>(
         fixture: &F,
     ) -> Result<()> {
-        let mut client1 = fixture.create_impl();
-        let mut client2 = fixture.create_impl();
+        different_clients(fixture.create_impl(), fixture.create_impl()).await
+    }
 
+    async fn different_clients<S: WriteOnceSpace>(mut client1: S, mut client2: S) -> Result<()> {
         write_to_win(&mut client1, DEFAULT_SPACE, 0, "val-0").await?;
         write_to_win(&mut client2, DEFAULT_SPACE, 1, "val-1").await?;
 
@@ -241,7 +251,7 @@ mod defs {
 
     /// Payload expiry must not free retained addresses or move the tail back,
     /// including when all payloads expire and a fresh client discovers the tail.
-    #[scenario(sim_only, ttl_ms = 100, retry)]
+    #[scenario(sim_only, ttl_ms = 100)]
     pub async fn run_test_retained_versions_preserve_tail_after_payload_expiry<F>(
         fixture: &F,
     ) -> Result<()>
@@ -303,46 +313,49 @@ mod defs {
     // The scenarios above, through lossy storage with retries: no transient
     // error may reach the caller.
 
-    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05, retry)]
+    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05)]
     pub async fn run_test_write_then_read_with_retry<F: WriteOnceSpaceTestFixture>(
         fixture: &F,
     ) -> Result<()> {
-        run_test_write_then_read(fixture).await
+        write_then_read(with_retries(fixture.create_impl(), fixture.get_env())).await
     }
 
-    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05, retry)]
+    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05)]
     pub async fn run_test_read_nonexistent_with_retry<F: WriteOnceSpaceTestFixture>(
         fixture: &F,
     ) -> Result<()> {
-        run_test_read_nonexistent(fixture).await
+        read_nonexistent(with_retries(fixture.create_impl(), fixture.get_env())).await
     }
 
-    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05, retry)]
+    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05)]
     pub async fn run_test_read_miss_then_write_with_retry<F: WriteOnceSpaceTestFixture>(
         fixture: &F,
     ) -> Result<()> {
-        run_test_read_miss_then_write(fixture).await
+        let client = || with_retries(fixture.create_impl(), fixture.get_env());
+        read_miss_then_write(client(), client()).await
     }
 
-    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05, retry)]
+    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05)]
     pub async fn run_test_space_isolation_with_retry<F: WriteOnceSpaceTestFixture>(
         fixture: &F,
     ) -> Result<()> {
-        run_test_space_isolation(fixture).await
+        let client = || with_retries(fixture.create_impl(), fixture.get_env());
+        space_isolation(client(), client()).await
     }
 
-    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05, retry)]
+    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05)]
     pub async fn run_test_write_once_semantics_with_retry<F: WriteOnceSpaceTestFixture>(
         fixture: &F,
     ) -> Result<()> {
-        run_test_write_once_semantics(fixture).await
+        write_once_semantics(with_retries(fixture.create_impl(), fixture.get_env())).await
     }
 
-    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05, retry)]
+    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05)]
     pub async fn run_test_different_clients_with_retry<F: WriteOnceSpaceTestFixture>(
         fixture: &F,
     ) -> Result<()> {
-        run_test_different_clients(fixture).await
+        let client = || with_retries(fixture.create_impl(), fixture.get_env());
+        different_clients(client(), client()).await
     }
 
     /// Writers race for the same addresses, each with its own values, through
@@ -350,7 +363,7 @@ mod defs {
     /// advancing, reading back conflicts and ambiguous writes to identify the
     /// winner. Each address has exactly one winner, whose value is stored, and
     /// no transient error reaches a writer.
-    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05, retry)]
+    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05)]
     pub async fn run_test_racing_writers_with_retry<F>(fixture: &F) -> Result<()>
     where
         F: WriteOnceSpaceTestFixture<Env = Simulator>,
@@ -362,7 +375,7 @@ mod defs {
         let env = fixture.get_env();
         let writers: Vec<_> = (0..WRITERS)
             .map(|writer| {
-                let mut space = fixture.create_impl();
+                let mut space = with_retries(fixture.create_impl(), env.clone());
                 env.spawn(async move {
                     let mut won = Vec::new();
                     for address in 0..ADDRESSES {
@@ -409,7 +422,7 @@ mod defs {
             }
         }
 
-        let reader = fixture.create_impl();
+        let reader = with_retries(fixture.create_impl(), env.clone());
         for address in 0..ADDRESSES {
             let Some(&writer) = winners.get(&address) else {
                 bail!("no writer won address {address}");
