@@ -255,23 +255,26 @@ mod defs {
 
     /// Wait until a fresh server loads the checkpoint `service` saved for
     /// `bus_id`. Checkpoints may be saved in the background, and a restart
-    /// finds one only once it reaches storage.
+    /// finds one only once it reaches storage. A fixture may only see
+    /// `service`'s checkpoint in storage, so it may be missing at first too.
     async fn await_stored_checkpoint<F: CheckpointFixture>(
         fixture: &F,
         service: &F::Impl,
         bus_id: &str,
     ) -> Result<()> {
-        let saved = fixture.checkpoint_position(service, bus_id).await?;
         for _ in 0..100 {
+            let saved = fixture.checkpoint_position(service, bus_id).await;
             let stored = fixture
                 .checkpoint_position(&fixture.create_impl(), bus_id)
                 .await;
-            if stored.is_ok_and(|position| position >= saved) {
+            if let (Ok(saved), Ok(stored)) = (saved, stored)
+                && stored >= saved
+            {
                 return Ok(());
             }
             fixture.get_env().sleep(Duration::from_millis(10)).await;
         }
-        anyhow::bail!("the checkpoint at position {saved} never reached storage")
+        anyhow::bail!("the checkpoint `service` saved for {bus_id} never reached storage")
     }
 
     /// A new server reads the voters from the log, so they keep voting.
