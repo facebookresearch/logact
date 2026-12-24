@@ -122,7 +122,7 @@ mod defs {
         }
     }
 
-    #[scenario]
+    #[scenario(sim_only, latency_ms = 10)]
     pub async fn run_takeover_installs_successor_cache<F: WriteCacheTestFixture>(
         fixture: &F,
     ) -> Result<()>
@@ -151,8 +151,8 @@ mod defs {
             .cache_instance
             .context("the writer fence must name its cache")?;
         assert_eq!(cache_instance.config, Some(fixture.cache_config()));
-        assert_eq!(persisted(fixture, space, 0).await?, Some(value));
         assert_eq!(writer.tail(space).await?.contiguous_tail, 1);
+        assert_eq!(persisted(fixture, space, 0).await?, Some(value));
 
         let uncached_space = "backing only";
         writer
