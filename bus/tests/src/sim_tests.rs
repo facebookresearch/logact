@@ -11,7 +11,6 @@ use agentbus_tests::agentbus_integration_suite;
 use agentbus_tests::agentbus_sim_suite;
 use agentbus_tests::conditional_write_space_integration_suite;
 use agentbus_tests::conditional_write_space_sim_suite;
-use agentbus_tests::eligibility_cache_sim_suite;
 use agentbus_tests::eligibility_gate_sim_suite;
 use agentbus_tests::write_once_space_integration_suite;
 use agentbus_tests::write_once_space_sim_suite;
@@ -46,6 +45,5 @@ write_once_space_integration_suite!();
 conditional_write_space_sim_suite!();
 conditional_write_space_integration_suite!();
 
-eligibility_cache_sim_suite!();
 eligibility_gate_sim_suite!();
 }

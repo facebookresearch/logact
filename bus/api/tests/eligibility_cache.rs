@@ -5,84 +5,227 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-#[conformance_macros::scenarios(eligibility_cache_test_scenarios_list)]
-mod defs {
-    use std::num::NonZeroUsize;
-    use std::time::Duration;
+//! Concrete tests of `CachingRequestGate`'s internals: lookup counts, LRU
+//! eviction and refresh sweeps, which hold for no other `RequestGate`.
+//!
+//! This is a one-off exception, not a pattern to copy: test an API with
+//! conformance scenarios that run over every implementation, as
+//! `agentbus_tests`' `eligibility_gate` suite does.
 
-    use agentbus_api::AuthorizationError;
-    use agentbus_api::Environment;
-    use agentbus_api::RefreshPolicy;
-    use agentbus_api::RequestContext;
-    use agentbus_api::RequestGate;
-    use anyhow::Result;
-    use futures::FutureExt as _;
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::num::NonZeroUsize;
+use std::rc::Rc;
+use std::time::Duration;
 
-    use crate::eligibility::EXEMPT_SERVICE;
-    use crate::eligibility::gate_decision;
-    use crate::eligibility_cache::fixtures::ControlledEligibilityLookup;
-    use crate::eligibility_cache::fixtures::EligibilityCacheTestFixture;
+use agentbus_api::AuthorizationError;
+use agentbus_api::CachingRequestGate;
+use agentbus_api::EligibilityGate;
+use agentbus_api::Environment;
+use agentbus_api::RefreshPolicy;
+use agentbus_api::RequestContext;
+use agentbus_api::RequestGate;
+use agentbus_simulator::Simulator;
+use anyhow::Result;
+use futures::FutureExt as _;
+use tokio::sync::Notify;
+use tokio::sync::oneshot;
 
-    const CAPACITY: NonZeroUsize = NonZeroUsize::new(2).unwrap();
-    const TTL: Duration = Duration::from_secs(300);
-    const POLICY: RefreshPolicy = RefreshPolicy::ScanOrder;
-    const SETTLE: Duration = Duration::from_secs(1);
-    /// Long enough that no scenario reaches it unless it sets its own.
-    const INTERVAL: Duration = Duration::from_secs(365 * 24 * 3600);
+const EXEMPT_SERVICE: &str = "test.exempt.service";
+const CAPACITY: NonZeroUsize = NonZeroUsize::new(2).unwrap();
+const TTL: Duration = Duration::from_secs(300);
+const POLICY: RefreshPolicy = RefreshPolicy::ScanOrder;
+const SETTLE: Duration = Duration::from_secs(1);
+/// Long enough that no test reaches it unless it sets its own.
+const INTERVAL: Duration = Duration::from_secs(365 * 24 * 3600);
 
-    #[derive(Debug, thiserror::Error)]
-    #[error("GK unavailable")]
-    struct TypedLookupError;
+type Gate = CachingRequestGate<EligibilityGate<Simulator>, Simulator>;
+type Reply = oneshot::Sender<anyhow::Result<bool>>;
 
-    fn cached(service: &impl RequestGate, unixname: &str) -> Result<bool> {
-        gate_decision(service, unixname)
-            .now_or_never()
-            .unwrap_or_else(|| Err(anyhow::anyhow!("{unixname}: a cache hit must not look up")))
+/// Lookups wait until the test answers them; clones share pending requests.
+/// Requests whose lookup was cancelled are discarded.
+#[derive(Clone, Default)]
+struct ControlledEligibilityLookup {
+    requests: Rc<RefCell<VecDeque<(String, Reply)>>>,
+    requested: Rc<Notify>,
+}
+
+impl ControlledEligibilityLookup {
+    async fn wait_for_lookup(&self, unixname: &str) {
+        loop {
+            let notified = self.requested.notified();
+            self.discard_cancelled();
+            if self
+                .requests
+                .borrow()
+                .iter()
+                .any(|(name, _)| name == unixname)
+            {
+                return;
+            }
+            notified.await;
+        }
     }
 
-    /// A request without a caller, which neither looks up nor changes the
-    /// cache but starts a sweep unless one is running.
-    fn request(service: &impl RequestGate) -> Result<()> {
-        service
-            .admit(&RequestContext::default(), "probe", "test-bus")
-            .now_or_never()
-            .ok_or_else(|| anyhow::anyhow!("a request without a caller looked up"))?
-            .err()
-            .ok_or_else(|| anyhow::anyhow!("a request without a caller was admitted"))?;
-        Ok(())
+    /// Answers the oldest waiting lookup for `unixname`.
+    fn answer(&self, unixname: &str, result: anyhow::Result<bool>) {
+        self.reply(unixname, result, false);
     }
 
-    /// Answers the refresh lookup a sweep makes for `unixname`.
-    async fn refreshed(inner: &ControlledEligibilityLookup, unixname: &str, result: Result<bool>) {
-        inner.wait_for_lookup(unixname).await;
-        inner.answer(unixname, result);
+    /// Answers the newest waiting lookup for `unixname`.
+    fn answer_last(&self, unixname: &str, result: anyhow::Result<bool>) {
+        self.reply(unixname, result, true);
     }
 
-    async fn lookup(
-        service: &impl RequestGate,
-        inner: &ControlledEligibilityLookup,
-        unixname: &str,
-        result: Result<bool>,
-    ) -> Result<bool> {
-        let mut check = Box::pin(gate_decision(service, unixname));
-        anyhow::ensure!(
-            (&mut check).now_or_never().is_none(),
-            "{unixname}: expected a lookup"
-        );
-        inner.wait_for_lookup(unixname).await;
-        inner.answer(unixname, result);
-        check.await
+    fn reply(&self, unixname: &str, result: anyhow::Result<bool>, newest: bool) {
+        self.discard_cancelled();
+        let mut requests = self.requests.borrow_mut();
+        let is_match = |(requested, _): &(String, Reply)| requested == unixname;
+        let index = if newest {
+            requests.iter().rposition(is_match)
+        } else {
+            requests.iter().position(is_match)
+        }
+        .expect("a lookup should be waiting for the unixname");
+        let (_, reply) = requests.remove(index).expect("the index should be valid");
+        reply
+            .send(result)
+            .expect("the lookup should still be waiting");
     }
 
-    /// Allow and deny decisions are retained until a fixed deadline that hits
-    /// do not extend; an expired decision is looked up again.
-    #[scenario(sim_only)]
-    pub async fn run_decisions_expire_at_fixed_deadline<F: EligibilityCacheTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let env = fixture.get_env();
-        let service = fixture.create_with_config(CAPACITY, TTL);
-        let inner = fixture.lookup_controller();
+    fn waiting(&self) -> usize {
+        self.discard_cancelled();
+        self.requests.borrow().len()
+    }
+
+    fn discard_cancelled(&self) {
+        self.requests
+            .borrow_mut()
+            .retain(|(_, reply)| !reply.is_closed());
+    }
+}
+
+impl ControlledEligibilityLookup {
+    async fn check(&self, unixname: &str) -> anyhow::Result<bool> {
+        let (reply, response) = oneshot::channel();
+        self.requests
+            .borrow_mut()
+            .push_back((unixname.to_owned(), reply));
+        self.requested.notify_waiters();
+        response.await?
+    }
+}
+
+/// A new `CachingRequestGate` over an `EligibilityGate` whose lookups wait
+/// for the returned `ControlledEligibilityLookup` to answer them.
+fn caching_gate(env: &Rc<Simulator>, ttl: Duration) -> (Gate, ControlledEligibilityLookup) {
+    let lookup = ControlledEligibilityLookup::default();
+    let check = lookup.clone();
+    let inner = EligibilityGate::new(
+        move |unixname| {
+            let check = check.clone();
+            async move { check.check(&unixname).await }
+        },
+        env.clone(),
+    )
+    .with_exempt_services([EXEMPT_SERVICE.to_owned()]);
+    (
+        CachingRequestGate::new(inner, env.clone(), CAPACITY, ttl),
+        lookup,
+    )
+}
+
+/// Like `caching_gate`, with cached decisions refreshed in sweeps, the next
+/// starting on a request or after `interval`.
+fn refreshing_gate(
+    env: &Rc<Simulator>,
+    ttl: Duration,
+    interval: Duration,
+) -> (Gate, ControlledEligibilityLookup) {
+    let (gate, lookup) = caching_gate(env, ttl);
+    (gate.with_refresh(POLICY, interval), lookup)
+}
+
+async fn gate_decision(gate: &impl RequestGate, unixname: &str) -> Result<bool> {
+    match gate
+        .admit(
+            &RequestContext::default().with_user(unixname),
+            "probe",
+            "test-bus",
+        )
+        .await
+    {
+        Ok(()) => Ok(true),
+        Err(AuthorizationError::Denied(_)) => Ok(false),
+        Err(AuthorizationError::Unavailable(error)) => Err(error),
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("GK unavailable")]
+struct TypedLookupError;
+
+fn cached(service: &impl RequestGate, unixname: &str) -> Result<bool> {
+    gate_decision(service, unixname)
+        .now_or_never()
+        .unwrap_or_else(|| Err(anyhow::anyhow!("{unixname}: a cache hit must not look up")))
+}
+
+/// A request without a caller, which neither looks up nor changes the
+/// cache but starts a sweep unless one is running.
+fn request(service: &impl RequestGate) -> Result<()> {
+    service
+        .admit(&RequestContext::default(), "probe", "test-bus")
+        .now_or_never()
+        .ok_or_else(|| anyhow::anyhow!("a request without a caller looked up"))?
+        .err()
+        .ok_or_else(|| anyhow::anyhow!("a request without a caller was admitted"))?;
+    Ok(())
+}
+
+/// Answers the refresh lookup a sweep makes for `unixname`.
+async fn refreshed(inner: &ControlledEligibilityLookup, unixname: &str, result: Result<bool>) {
+    inner.wait_for_lookup(unixname).await;
+    inner.answer(unixname, result);
+}
+
+async fn lookup(
+    service: &impl RequestGate,
+    inner: &ControlledEligibilityLookup,
+    unixname: &str,
+    result: Result<bool>,
+) -> Result<bool> {
+    let mut check = Box::pin(gate_decision(service, unixname));
+    anyhow::ensure!(
+        (&mut check).now_or_never().is_none(),
+        "{unixname}: expected a lookup"
+    );
+    inner.wait_for_lookup(unixname).await;
+    inner.answer(unixname, result);
+    check.await
+}
+
+/// Runs `test` in a simulator at a fresh seed, or `AGENTBUS_SIMULATOR_SEED`.
+fn simulate(test: impl AsyncFnOnce(Rc<Simulator>) -> Result<()> + 'static) {
+    let seed = agentbus_simulator::generate_seed();
+    eprintln!("Simulator seed: {seed}");
+    let env = Rc::new(Simulator::new(seed));
+    let handle = env.spawn({
+        let env = env.clone();
+        async move { test(env).await }
+    });
+    env.run();
+    futures::executor::block_on(handle)
+        .expect("the test task should complete")
+        .expect("the test should succeed");
+}
+
+/// Allow and deny decisions are retained until a fixed deadline that hits
+/// do not extend; an expired decision is looked up again.
+#[test]
+fn decisions_expire_at_fixed_deadline() {
+    simulate(async |env| {
+        let (service, inner) = caching_gate(&env, TTL);
         anyhow::ensure!(lookup(&service, &inner, "alice", Ok(true)).await?);
         anyhow::ensure!(!lookup(&service, &inner, "bob", Ok(false)).await?);
 
@@ -94,16 +237,14 @@ mod defs {
         anyhow::ensure!(!lookup(&service, &inner, "alice", Ok(false)).await?);
         anyhow::ensure!(!cached(&service, "alice")?);
         Ok(())
-    }
+    });
+}
 
-    /// A decision expires `TTL` after its lookup started, not after it completed.
-    #[scenario(sim_only)]
-    pub async fn run_expiry_starts_at_lookup_start<F: EligibilityCacheTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let env = fixture.get_env();
-        let service = fixture.create_with_config(CAPACITY, TTL);
-        let inner = fixture.lookup_controller();
+/// A decision expires `TTL` after its lookup started, not after it completed.
+#[test]
+fn expiry_starts_at_lookup_start() {
+    simulate(async |env| {
+        let (service, inner) = caching_gate(&env, TTL);
         let mut check = Box::pin(gate_decision(&service, "alice"));
         anyhow::ensure!((&mut check).now_or_never().is_none());
         inner.wait_for_lookup("alice").await;
@@ -116,15 +257,14 @@ mod defs {
         env.sleep(Duration::from_secs(1)).await;
         anyhow::ensure!(!lookup(&service, &inner, "alice", Ok(false)).await?);
         Ok(())
-    }
+    });
+}
 
-    /// Concurrent misses for one unixname each look up and get their own answer.
-    #[scenario(sim_only)]
-    pub async fn run_concurrent_misses_each_look_up<F: EligibilityCacheTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let service = fixture.create_with_config(CAPACITY, TTL);
-        let inner = fixture.lookup_controller();
+/// Concurrent misses for one unixname each look up and get their own answer.
+#[test]
+fn concurrent_misses_each_look_up() {
+    simulate(async |env| {
+        let (service, inner) = caching_gate(&env, TTL);
         let mut first = Box::pin(gate_decision(&service, "alice"));
         let mut second = Box::pin(gate_decision(&service, "alice"));
         anyhow::ensure!((&mut first).now_or_never().is_none());
@@ -135,19 +275,15 @@ mod defs {
         anyhow::ensure!(first.await?);
         anyhow::ensure!(!second.await?);
         Ok(())
-    }
+    });
+}
 
-    /// A lookup that started earlier but completes later does not replace the
-    /// decision of a later lookup.
-    #[scenario(sim_only)]
-    pub async fn run_older_lookups_do_not_replace_newer_decisions<
-        F: EligibilityCacheTestFixture,
-    >(
-        fixture: &F,
-    ) -> Result<()> {
-        let env = fixture.get_env();
-        let service = fixture.create_with_config(CAPACITY, TTL);
-        let inner = fixture.lookup_controller();
+/// A lookup that started earlier but completes later does not replace the
+/// decision of a later lookup.
+#[test]
+fn older_lookups_do_not_replace_newer_decisions() {
+    simulate(async |env| {
+        let (service, inner) = caching_gate(&env, TTL);
         let mut older = Box::pin(gate_decision(&service, "alice"));
         anyhow::ensure!((&mut older).now_or_never().is_none());
         env.sleep(Duration::from_secs(1)).await;
@@ -163,15 +299,14 @@ mod defs {
             "an older lookup replaced a newer decision"
         );
         Ok(())
-    }
+    });
+}
 
-    /// Cancelling a caller cancels its lookup and caches nothing.
-    #[scenario(sim_only)]
-    pub async fn run_cancelled_callers_leave_nothing_cached<F: EligibilityCacheTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let service = fixture.create_with_config(CAPACITY, TTL);
-        let inner = fixture.lookup_controller();
+/// Cancelling a caller cancels its lookup and caches nothing.
+#[test]
+fn cancelled_callers_leave_nothing_cached() {
+    simulate(async |env| {
+        let (service, inner) = caching_gate(&env, TTL);
         let mut cancelled = Box::pin(gate_decision(&service, "alice"));
         anyhow::ensure!((&mut cancelled).now_or_never().is_none());
         anyhow::ensure!(inner.waiting() == 1);
@@ -179,17 +314,15 @@ mod defs {
         anyhow::ensure!(inner.waiting() == 0, "the lookup outlived its caller");
         anyhow::ensure!(lookup(&service, &inner, "alice", Ok(true)).await?);
         Ok(())
-    }
+    });
+}
 
-    /// A failed lookup keeps its typed source and is not cached, and a failed
-    /// refresh of an expired allow never serves the expired decision.
-    #[scenario(sim_only)]
-    pub async fn run_failures_are_not_cached<F: EligibilityCacheTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let env = fixture.get_env();
-        let service = fixture.create_with_config(CAPACITY, TTL);
-        let inner = fixture.lookup_controller();
+/// A failed lookup keeps its typed source and is not cached, and a failed
+/// refresh of an expired allow never serves the expired decision.
+#[test]
+fn failures_are_not_cached() {
+    simulate(async |env| {
+        let (service, inner) = caching_gate(&env, TTL);
         let Err(error) = lookup(&service, &inner, "alice", Err(TypedLookupError.into())).await
         else {
             anyhow::bail!("a failed lookup returned a decision");
@@ -206,15 +339,14 @@ mod defs {
         );
         anyhow::ensure!(!lookup(&service, &inner, "alice", Ok(false)).await?);
         Ok(())
-    }
+    });
+}
 
-    /// Hits update recency and insertion evicts the least recently used decision.
-    #[scenario(sim_only)]
-    pub async fn run_hits_update_lru_recency_and_bound_capacity<F: EligibilityCacheTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let service = fixture.create_with_config(CAPACITY, TTL);
-        let inner = fixture.lookup_controller();
+/// Hits update recency and insertion evicts the least recently used decision.
+#[test]
+fn hits_update_lru_recency_and_bound_capacity() {
+    simulate(async |env| {
+        let (service, inner) = caching_gate(&env, TTL);
         anyhow::ensure!(lookup(&service, &inner, "alice", Ok(true)).await?);
         anyhow::ensure!(!lookup(&service, &inner, "bob", Ok(false)).await?);
         anyhow::ensure!(cached(&service, "alice")?);
@@ -226,16 +358,15 @@ mod defs {
             "bob was the least recently used decision"
         );
         Ok(())
-    }
+    });
+}
 
-    /// An exempt caller is admitted without a lookup and leaves no decision for
-    /// its unixname, so the same unixname without the exemption is looked up.
-    #[scenario(sim_only)]
-    pub async fn run_exempt_callers_are_not_cached<F: EligibilityCacheTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let service = fixture.create_with_config(CAPACITY, TTL);
-        let inner = fixture.lookup_controller();
+/// An exempt caller is admitted without a lookup and leaves no decision for
+/// its unixname, so the same unixname without the exemption is looked up.
+#[test]
+fn exempt_callers_are_not_cached() {
+    simulate(async |env| {
+        let (service, inner) = caching_gate(&env, TTL);
         let exempt = RequestContext::default()
             .with_service(EXEMPT_SERVICE)
             .with_user("alice");
@@ -249,15 +380,14 @@ mod defs {
             "an exempt admission was cached for its unixname"
         );
         Ok(())
-    }
+    });
+}
 
-    /// A cached denial repeats the gate's error, message and sources.
-    #[scenario(sim_only)]
-    pub async fn run_cached_denials_repeat_the_gate_error<F: EligibilityCacheTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let service = fixture.create_with_config(CAPACITY, TTL);
-        let inner = fixture.lookup_controller();
+/// A cached denial repeats the gate's error, message and sources.
+#[test]
+fn cached_denials_repeat_the_gate_error() {
+    simulate(async |env| {
+        let (service, inner) = caching_gate(&env, TTL);
         let ctx = RequestContext::default().with_user("bob");
         let mut first = Box::pin(service.admit(&ctx, "probe", "test-bus"));
         anyhow::ensure!((&mut first).now_or_never().is_none());
@@ -274,19 +404,17 @@ mod defs {
             .ok_or_else(|| anyhow::anyhow!("a cache hit must not look up"))?;
         anyhow::ensure!(denial(cached)? == looked_up);
         Ok(())
-    }
+    });
+}
 
-    /// Each request starts a sweep unless one is running; a sweep takes its
-    /// snapshot when it first runs, here when the scenario next waits. A sweep
-    /// refreshes, one at a time in the cache's scan order, the decisions cached
-    /// when it started, and a refresh that decides replaces the decision.
-    #[scenario(sim_only)]
-    pub async fn run_requests_start_sweeps_one_at_a_time<F: EligibilityCacheTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let env = fixture.get_env();
-        let service = fixture.create_with_refresh(CAPACITY, TTL, POLICY, INTERVAL);
-        let inner = fixture.lookup_controller();
+/// Each request starts a sweep unless one is running; a sweep takes its
+/// snapshot when it first runs, here when the test next waits. A sweep
+/// refreshes, one at a time in the cache's scan order, the decisions cached
+/// when it started, and a refresh that decides replaces the decision.
+#[test]
+fn requests_start_sweeps_one_at_a_time() {
+    simulate(async |env| {
+        let (service, inner) = refreshing_gate(&env, TTL, INTERVAL);
         anyhow::ensure!(lookup(&service, &inner, "alice", Ok(true)).await?);
         anyhow::ensure!(!lookup(&service, &inner, "bob", Ok(false)).await?);
 
@@ -313,17 +441,15 @@ mod defs {
         refreshed(&inner, "alice", Ok(false)).await;
         refreshed(&inner, "bob", Ok(true)).await;
         Ok(())
-    }
+    });
+}
 
-    /// A failed refresh keeps its allow or deny until it expires, and the sweep
-    /// moves on to the next caller without retrying it.
-    #[scenario(sim_only)]
-    pub async fn run_failed_refresh_keeps_decision_and_advances<F: EligibilityCacheTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let env = fixture.get_env();
-        let service = fixture.create_with_refresh(CAPACITY, TTL, POLICY, INTERVAL);
-        let inner = fixture.lookup_controller();
+/// A failed refresh keeps its allow or deny until it expires, and the sweep
+/// moves on to the next caller without retrying it.
+#[test]
+fn failed_refresh_keeps_decision_and_advances() {
+    simulate(async |env| {
+        let (service, inner) = refreshing_gate(&env, TTL, INTERVAL);
         anyhow::ensure!(!lookup(&service, &inner, "bob", Ok(false)).await?);
         anyhow::ensure!(lookup(&service, &inner, "alice", Ok(true)).await?);
 
@@ -344,18 +470,16 @@ mod defs {
         );
         refreshed(&inner, "alice", Ok(false)).await;
         Ok(())
-    }
+    });
+}
 
-    /// A refresh, deciding or failed, does not change a decision a request
-    /// replaced while the refresh was in flight.
-    #[scenario(sim_only)]
-    pub async fn run_refresh_cannot_change_reinserted_decisions<F: EligibilityCacheTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let env = fixture.get_env();
-        let inner = fixture.lookup_controller();
+/// A refresh, deciding or failed, does not change a decision a request
+/// replaced while the refresh was in flight.
+#[test]
+fn refresh_cannot_change_reinserted_decisions() {
+    simulate(async |env| {
         for result in [Ok(true), Err(TypedLookupError.into())] {
-            let service = fixture.create_with_refresh(CAPACITY, TTL, POLICY, INTERVAL);
+            let (service, inner) = refreshing_gate(&env, TTL, INTERVAL);
             anyhow::ensure!(lookup(&service, &inner, "bob", Ok(true)).await?);
             anyhow::ensure!(lookup(&service, &inner, "alice", Ok(true)).await?);
             inner.wait_for_lookup("alice").await;
@@ -377,17 +501,15 @@ mod defs {
             refreshed(&inner, "alice", Ok(false)).await;
         }
         Ok(())
-    }
+    });
+}
 
-    /// A refresh neither promotes a decision nor restores one evicted while its
-    /// refresh was in flight.
-    #[scenario(sim_only)]
-    pub async fn run_refresh_neither_promotes_nor_restores<F: EligibilityCacheTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let env = fixture.get_env();
-        let service = fixture.create_with_refresh(CAPACITY, TTL, POLICY, INTERVAL);
-        let inner = fixture.lookup_controller();
+/// A refresh neither promotes a decision nor restores one evicted while its
+/// refresh was in flight.
+#[test]
+fn refresh_neither_promotes_nor_restores() {
+    simulate(async |env| {
+        let (service, inner) = refreshing_gate(&env, TTL, INTERVAL);
         anyhow::ensure!(lookup(&service, &inner, "alice", Ok(true)).await?);
         anyhow::ensure!(lookup(&service, &inner, "bob", Ok(true)).await?);
         refreshed(&inner, "bob", Ok(true)).await;
@@ -412,18 +534,16 @@ mod defs {
         refreshed(&inner, "bob", Ok(false)).await;
         refreshed(&inner, "erin", Ok(true)).await;
         Ok(())
-    }
+    });
+}
 
-    /// A refresh that started before a request's lookup does not replace the
-    /// request's decision, even for an expired decision.
-    #[scenario(sim_only)]
-    pub async fn run_refresh_does_not_replace_newer_decisions<F: EligibilityCacheTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let env = fixture.get_env();
-        let inner = fixture.lookup_controller();
+/// A refresh that started before a request's lookup does not replace the
+/// request's decision, even for an expired decision.
+#[test]
+fn refresh_does_not_replace_newer_decisions() {
+    simulate(async |env| {
         for result in [Ok(true), Err(TypedLookupError.into())] {
-            let service = fixture.create_with_refresh(CAPACITY, SETTLE * 10, POLICY, INTERVAL);
+            let (service, inner) = refreshing_gate(&env, SETTLE * 10, INTERVAL);
             anyhow::ensure!(lookup(&service, &inner, "alice", Ok(true)).await?);
             inner.wait_for_lookup("alice").await;
             env.sleep(SETTLE * 10).await;
@@ -440,18 +560,16 @@ mod defs {
             refreshed(&inner, "alice", Ok(false)).await;
         }
         Ok(())
-    }
+    });
+}
 
-    /// Without requests, the next sweep starts once the interval has passed
-    /// since the previous one ended, and a dropped gate starts no more.
-    #[scenario(sim_only)]
-    pub async fn run_sweeps_start_after_their_interval<F: EligibilityCacheTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let env = fixture.get_env();
+/// Without requests, the next sweep starts once the interval has passed
+/// since the previous one ended, and a dropped gate starts no more.
+#[test]
+fn sweeps_start_after_their_interval() {
+    simulate(async |env| {
         let interval = SETTLE * 10;
-        let service = fixture.create_with_refresh(CAPACITY, TTL, POLICY, interval);
-        let inner = fixture.lookup_controller();
+        let (service, inner) = refreshing_gate(&env, TTL, interval);
         anyhow::ensure!(lookup(&service, &inner, "alice", Ok(true)).await?);
         inner.wait_for_lookup("alice").await;
         env.sleep(SETTLE * 5).await;
@@ -468,18 +586,16 @@ mod defs {
         env.sleep(interval * 2).await;
         anyhow::ensure!(inner.waiting() == 0, "a dropped gate kept sweeping");
         Ok(())
-    }
+    });
+}
 
-    /// A request between sweeps starts the next one before the interval, and a
-    /// request during a sweep neither starts a second one alongside it nor
-    /// another after it.
-    #[scenario(sim_only)]
-    pub async fn run_requests_start_sweeps_before_their_interval<F: EligibilityCacheTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let env = fixture.get_env();
-        let service = fixture.create_with_refresh(CAPACITY, TTL, POLICY, INTERVAL);
-        let inner = fixture.lookup_controller();
+/// A request between sweeps starts the next one before the interval, and a
+/// request during a sweep neither starts a second one alongside it nor
+/// another after it.
+#[test]
+fn requests_start_sweeps_before_their_interval() {
+    simulate(async |env| {
+        let (service, inner) = refreshing_gate(&env, TTL, INTERVAL);
         anyhow::ensure!(lookup(&service, &inner, "alice", Ok(true)).await?);
         inner.wait_for_lookup("alice").await;
         request(&service)?;
@@ -495,17 +611,15 @@ mod defs {
         request(&service)?;
         refreshed(&inner, "alice", Ok(true)).await;
         Ok(())
-    }
+    });
+}
 
-    /// A sweep running when its gate is dropped finishes its snapshot and
-    /// releases the cache, and no other sweep starts.
-    #[scenario(sim_only)]
-    pub async fn run_dropped_gates_stop_refreshing<F: EligibilityCacheTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let env = fixture.get_env();
-        let service = fixture.create_with_refresh(CAPACITY, TTL, POLICY, INTERVAL);
-        let inner = fixture.lookup_controller();
+/// A sweep running when its gate is dropped finishes its snapshot and
+/// releases the cache, and no other sweep starts.
+#[test]
+fn dropped_gates_stop_refreshing() {
+    simulate(async |env| {
+        let (service, inner) = refreshing_gate(&env, TTL, INTERVAL);
         anyhow::ensure!(lookup(&service, &inner, "alice", Ok(true)).await?);
         anyhow::ensure!(lookup(&service, &inner, "bob", Ok(true)).await?);
         inner.wait_for_lookup("bob").await;
@@ -516,17 +630,15 @@ mod defs {
         env.sleep(SETTLE).await;
         anyhow::ensure!(inner.waiting() == 0, "a dropped gate refreshed");
         Ok(())
-    }
+    });
+}
 
-    /// A refresh restarts a decision's TTL from the refresh's start, not its
-    /// end.
-    #[scenario(sim_only)]
-    pub async fn run_refresh_restarts_ttl_from_its_start<F: EligibilityCacheTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let env = fixture.get_env();
-        let service = fixture.create_with_refresh(CAPACITY, TTL, POLICY, INTERVAL);
-        let inner = fixture.lookup_controller();
+/// A refresh restarts a decision's TTL from the refresh's start, not its
+/// end.
+#[test]
+fn refresh_restarts_ttl_from_its_start() {
+    simulate(async |env| {
+        let (service, inner) = refreshing_gate(&env, TTL, INTERVAL);
         anyhow::ensure!(lookup(&service, &inner, "alice", Ok(true)).await?);
         refreshed(&inner, "alice", Err(TypedLookupError.into())).await;
         env.sleep(SETTLE * 100).await;
@@ -548,25 +660,21 @@ mod defs {
         );
         refreshed(&inner, "alice", Ok(false)).await;
         Ok(())
-    }
+    });
+}
 
-    /// A cache without refresh never refreshes, and sweeps skip expired
-    /// decisions.
-    #[scenario(sim_only)]
-    pub async fn run_no_refresh_without_refresh_or_for_expired_decisions<
-        F: EligibilityCacheTestFixture,
-    >(
-        fixture: &F,
-    ) -> Result<()> {
-        let env = fixture.get_env();
-        let inner = fixture.lookup_controller();
-        let service = fixture.create_with_config(CAPACITY, TTL);
+/// A cache without refresh never refreshes, and sweeps skip expired
+/// decisions.
+#[test]
+fn no_refresh_without_refresh_or_for_expired_decisions() {
+    simulate(async |env| {
+        let (service, inner) = caching_gate(&env, TTL);
         anyhow::ensure!(lookup(&service, &inner, "alice", Ok(true)).await?);
         request(&service)?;
         env.sleep(SETTLE).await;
         anyhow::ensure!(inner.waiting() == 0, "a cache without refresh refreshed");
 
-        let service = fixture.create_with_refresh(CAPACITY, SETTLE, POLICY, INTERVAL);
+        let (service, inner) = refreshing_gate(&env, SETTLE, INTERVAL);
         anyhow::ensure!(lookup(&service, &inner, "alice", Ok(true)).await?);
         refreshed(&inner, "alice", Err(TypedLookupError.into())).await;
         env.sleep(SETTLE * 2).await;
@@ -577,18 +685,16 @@ mod defs {
             "a sweep refreshed an expired decision"
         );
         Ok(())
-    }
+    });
+}
 
-    /// Zero TTL retains nothing.
-    #[scenario(sim_only)]
-    pub async fn run_zero_ttl_bypasses_cache<F: EligibilityCacheTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let service = fixture.create_with_config(CAPACITY, Duration::ZERO);
-        let inner = fixture.lookup_controller();
+/// Zero TTL retains nothing.
+#[test]
+fn zero_ttl_bypasses_cache() {
+    simulate(async |env| {
+        let (service, inner) = caching_gate(&env, Duration::ZERO);
         anyhow::ensure!(lookup(&service, &inner, "alice", Ok(true)).await?);
         anyhow::ensure!(!lookup(&service, &inner, "alice", Ok(false)).await?);
         Ok(())
-    }
+    });
 }
-pub use defs::*;
