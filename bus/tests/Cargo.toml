@@ -40,7 +40,7 @@ paste = "1.0.14"
 prost = { version = "0.14.6", default-features = false }
 rand = "0.10.3"
 tempfile = "3.27.0"
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 tokio = { version = "1.55.0", features = ["full", "test-util", "tracing"] }
 tonic = { version = "0.14.11", features = ["codegen", "gzip", "tls-native-roots", "tls-ring", "tls-webpki-roots", "transport"] }
 

@@ -19,7 +19,7 @@ futures = { version = "0.3.34", features = ["async-await", "compat"] }
 llm-voter-proto-rust = { path = "../voters/llm/proto" }
 rule-based-voter-proto-rust = { path = "../voters/rule-based/proto" }
 serde = { version = "1.0.230", features = ["derive", "rc"] }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 tonic = { version = "0.14.11", features = ["codegen", "gzip", "tls-native-roots", "tls-ring", "tls-webpki-roots", "transport"] }
 tracing = { version = "0.1.45", features = ["attributes", "valuable"] }
 tracing-glog = { version = "0.4.1", features = ["ansi", "tracing-log"] }

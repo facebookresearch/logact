@@ -15,7 +15,7 @@ async-trait = "0.1.92"
 prost-types = { version = "0.14.4", features = ["std"], default-features = false }
 regex = "1.13.2"
 rule-based-voter-proto-rust = { path = "proto" }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 tracing = { version = "0.1.45", features = ["attributes", "valuable"] }
 
 [dev-dependencies]

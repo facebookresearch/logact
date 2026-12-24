@@ -32,7 +32,7 @@ lru = { version = "0.19.2", default-features = false }
 prost = { version = "0.14.6", default-features = false }
 rule-based-voter-proto-rust = { path = "../../../bus/voters/rule-based/proto" }
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 
 [dev-dependencies]
 agentbus_simulator = { version = "0.1.0", path = "../../../bus/simulator" }

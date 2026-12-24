@@ -18,7 +18,7 @@ logact_commit_service_common_engine = { version = "0.1.0", path = "../../common_
 logact_commit_service_policy_proto-rust = { path = "../../proto" }
 lru = { version = "0.19.2", default-features = false }
 prost = { version = "0.14.6", default-features = false }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 tracing = { version = "0.1.45", features = ["attributes", "valuable"] }
 
 [dev-dependencies]
