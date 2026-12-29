@@ -13,7 +13,7 @@ agent_bus_proto-rust = { path = "../../../../bus/proto" }
 agentbus_api = { version = "0.1.0", path = "../../../../bus/api" }
 agentbus_simulator = { version = "0.1.0", path = "../../../../bus/simulator" }
 anyhow = "1.0.105"
-async-trait = "0.1.92"
+async-trait = "0.1.95"
 bytes = { version = "1.12.2", features = ["serde"] }
 conformance = { version = "0.1.0", path = "../../../../bus/testing/conformance" }
 conformance_macros = { version = "0.1.0", path = "../../../../bus/testing/conformance_macros" }

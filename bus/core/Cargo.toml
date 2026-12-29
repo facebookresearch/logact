@@ -13,7 +13,7 @@ agent_bus_proto-rust = { path = "../proto" }
 agentbus_api = { version = "0.1.0", path = "../api" }
 agentbus_observable = { version = "0.1.0", path = "../impls/observable" }
 anyhow = "1.0.105"
-async-trait = "0.1.92"
+async-trait = "0.1.95"
 channeled_svc_agentbus = { version = "0.1.0", path = "../channeled/agentbus" }
 futures = { version = "0.3.34", features = ["async-await", "compat"] }
 llm-voter-proto-rust = { path = "../voters/llm/proto" }
