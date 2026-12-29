@@ -114,6 +114,9 @@ mod defs {
             }
             Err(CommitError::BusDataLoss(_))
                 if allow_data_loss || !fixture.is_checkpoint_durable() => {}
+            // A strayed request can reach a server that last wrote before the
+            // history expired. It cannot read back who took its next position.
+            Err(CommitError::Timeout(_)) if allow_data_loss => {}
             Err(error) => return Err(error.into()),
         }
         Ok(())
