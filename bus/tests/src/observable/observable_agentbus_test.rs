@@ -8,6 +8,7 @@
 use std::rc::Rc;
 
 use agentbus_api::AgentBus;
+use agentbus_api::AgentBusError;
 use agentbus_api::AppendRequest;
 use agentbus_api::BusId;
 use agentbus_api::CheckTailRequest;
@@ -22,6 +23,7 @@ use agentbus_api::PollRequest;
 use agentbus_api::ReadNextRequest;
 use agentbus_api::intention;
 use agentbus_api::payload;
+use agentbus_api::validation::MAX_BUS_ID_LEN;
 use agentbus_observable::ObservableAgentBus;
 use agentbus_simple::InMemoryAgentBus;
 
@@ -206,4 +208,44 @@ fn test_filter_payload_types_are_not_logged() {
     assert_eq!(field(poll, "filter_payload_types"), None);
     assert_eq!(field(poll, "position"), Some("0".to_string()));
     assert_eq!(field(poll, "entries_returned"), Some("0".to_string()));
+}
+
+/// An invalid bus ID reaches the inner bus, whose rejection is counted and
+/// logged like any other error, under the ID as given, cut to the longest valid
+/// length.
+#[test]
+fn test_invalid_bus_id_is_rejected_by_the_inner_bus() {
+    let env = Rc::new(Simulator::new(rand::random()));
+    let metrics = Rc::new(InMemoryMetrics::new());
+    let logger = Rc::new(InMemoryLogger::new());
+    let bus = ObservableAgentBus::new(
+        InMemoryAgentBus::new(env.clone()),
+        Observability {
+            metrics: metrics.clone(),
+            logger: logger.clone(),
+            environment: env.clone(),
+        },
+    );
+    let bad_id = format!("bad id {}", "x".repeat(MAX_BUS_ID_LEN));
+    let agent_bus_id = bad_id.clone();
+    let handle = env.spawn(async move {
+        bus.check_tail(CheckTailRequest {
+            bus_id: Some(BusId { agent_bus_id }),
+        })
+        .await
+    });
+    env.run();
+
+    assert!(matches!(
+        futures::executor::block_on(handle).expect("test task should complete"),
+        Err(AgentBusError::InvalidArgument(_))
+    ));
+    assert_eq!(metrics.counter("check_tail.agent_bus.num_errors"), 1);
+    let rows = logger.rows();
+    assert_eq!(rows.len(), 1, "the rejected call should be logged");
+    assert_eq!(
+        field(&rows[0], "resource_id"),
+        Some(bad_id[..MAX_BUS_ID_LEN].to_string())
+    );
+    assert_eq!(rows[0].error_code.as_deref(), Some("BusInvalidArgument"));
 }

@@ -11,6 +11,7 @@ use agentbus_api::AgentBus;
 use agentbus_api::AgentBusError;
 use agentbus_api::AppendRequest;
 use agentbus_api::AppendResponse;
+use agentbus_api::BusId;
 use agentbus_api::BusResult;
 use agentbus_api::CheckTailRequest;
 use agentbus_api::CheckTailResponse;
@@ -26,7 +27,7 @@ use agentbus_api::ReadNextRequest;
 use agentbus_api::ReadNextResponse;
 use agentbus_api::logger::AgentbusLogger;
 use agentbus_api::payload;
-use agentbus_api::validate_bus_id;
+use agentbus_api::validation::MAX_BUS_ID_LEN;
 
 const NO_TAGS: &[(&str, &str)] = &[];
 const COMPONENT: &str = "agent_bus";
@@ -70,6 +71,15 @@ impl<T: AgentBus, E: Environment> ObservableAgentBus<T, E> {
             .add_string_field("component", COMPONENT)
             .add_string_field("resource_id", bus_id)
     }
+}
+
+/// The bus ID `request` names, as given but cut to the longest valid length,
+/// for its log row. The inner bus validates it, so a request with an invalid ID
+/// is passed through, and counted and logged as the error the inner bus returns.
+fn resource_id(bus_id: Option<&BusId>) -> String {
+    bus_id.map_or_else(String::new, |bus_id| {
+        bus_id.agent_bus_id.chars().take(MAX_BUS_ID_LEN).collect()
+    })
 }
 
 fn payload_type_name(payload: &Payload) -> &'static str {
@@ -116,8 +126,7 @@ impl<T: AgentBus, E: Environment> AgentBus for ObservableAgentBus<T, E> {
     async fn append(&self, request: AppendRequest) -> BusResult<AppendResponse> {
         let metrics = self.observability.metrics.as_ref();
         metrics.record_counter("append.agent_bus.num_calls", 1, NO_TAGS);
-        let bus_id = validate_bus_id(request.bus_id.as_ref())?;
-        let bus_id = bus_id.agent_bus_id.clone();
+        let bus_id = resource_id(request.bus_id.as_ref());
         let payload_type = request
             .payload
             .as_ref()
@@ -154,8 +163,7 @@ impl<T: AgentBus, E: Environment> AgentBus for ObservableAgentBus<T, E> {
     async fn poll(&self, request: PollRequest) -> BusResult<PollResponse> {
         let metrics = self.observability.metrics.as_ref();
         metrics.record_counter("poll.agent_bus.num_calls", 1, NO_TAGS);
-        let bus_id = validate_bus_id(request.bus_id.as_ref())?;
-        let bus_id = bus_id.agent_bus_id.clone();
+        let bus_id = resource_id(request.bus_id.as_ref());
         let start_position = request.start_log_position;
         let max_entries = request.max_entries;
         let start = self.monotonic_time();
@@ -197,8 +205,7 @@ impl<T: AgentBus, E: Environment> AgentBus for ObservableAgentBus<T, E> {
     async fn read_next(&self, request: ReadNextRequest) -> BusResult<ReadNextResponse> {
         let metrics = self.observability.metrics.as_ref();
         metrics.record_counter("read_next.agent_bus.num_calls", 1, NO_TAGS);
-        let bus_id = validate_bus_id(request.bus_id.as_ref())?;
-        let bus_id = bus_id.agent_bus_id.clone();
+        let bus_id = resource_id(request.bus_id.as_ref());
         let start_position = request.start_log_position;
         let max_entries = request.max_entries;
         let start = self.monotonic_time();
@@ -240,8 +247,7 @@ impl<T: AgentBus, E: Environment> AgentBus for ObservableAgentBus<T, E> {
     async fn check_tail(&self, request: CheckTailRequest) -> BusResult<CheckTailResponse> {
         let metrics = self.observability.metrics.as_ref();
         metrics.record_counter("check_tail.agent_bus.num_calls", 1, NO_TAGS);
-        let bus_id = validate_bus_id(request.bus_id.as_ref())?;
-        let bus_id = bus_id.agent_bus_id.clone();
+        let bus_id = resource_id(request.bus_id.as_ref());
         let start = self.monotonic_time();
 
         let result = self.inner.check_tail(request).await;
