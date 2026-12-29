@@ -22,7 +22,6 @@ agent_bus_proto-rust = { path = "../proto" }
 agentbus_api = { version = "0.1.0", path = "../api" }
 agentbus_conditional_write_space = { version = "0.1.0", path = "../impls/conditional_write_space" }
 agentbus_core = { version = "0.1.0", path = "../core" }
-agentbus_observable = { version = "0.1.0", path = "../impls/observable" }
 agentbus_simple = { version = "0.1.0", path = "../impls/simple" }
 agentbus_simulator = { version = "0.1.0", path = "../simulator" }
 agentbus_sqlite = { version = "0.1.0", path = "../impls/sqlite" }
@@ -45,4 +44,5 @@ tokio = { version = "1.55.0", features = ["full", "test-util", "tracing"] }
 tonic = { version = "0.14.11", features = ["codegen", "gzip", "tls-native-roots", "tls-ring", "tls-webpki-roots", "transport"] }
 
 [dev-dependencies]
+agentbus_observable = { version = "0.1.0", path = "../impls/observable" }
 fbinit-tokio = { version = "0.1.2", git = "https://github.com/facebookexperimental/rust-shed.git", branch = "main" }

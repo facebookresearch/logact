@@ -7,7 +7,6 @@
 
 //! Test fixtures for different AgentBus implementations
 
-use std::marker::PhantomData;
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 use std::time::Duration;
@@ -15,40 +14,30 @@ use std::time::Duration;
 use agentbus_api::ExtremelyUnsafeNoOpGate;
 use agentbus_api::InMemoryMetrics;
 use agentbus_api::NoopLogger;
-use agentbus_api::NoopMetrics;
 use agentbus_api::Observability;
-use agentbus_api::WriteOnceSpace;
-use agentbus_api::metrics::AgentBusMetrics;
-use agentbus_observable::ObservableAgentBus;
 use agentbus_simple::InMemoryAgentBus;
 use agentbus_writeonce::ObservableWriteOnceSpace;
-use agentbus_writeonce::Sequencer;
 use agentbus_writeonce::WindowedSequencer;
 use agentbus_writeonce::WriteOnceAgentBusV2;
 use anyhow::Result;
 use channeled_svc_agentbus::ChanneledAgentBus as ChanneledSvcAgentBus;
 use conformance::ConformanceFixture;
 use conformance::TestConfig;
-use rand::distr::Uniform;
 
 use super::SimulatorFixture;
 use super::TailWindowFixture;
 use super::WriteOnceAgentBusV2GenericFixture;
-use crate::common::fault_config::FaultConfig;
 use crate::conditional_write_space::fixtures::simtest::InMemoryConditionalWriteSpaceFixture;
 use crate::impls::chained_agentbus::ChainedAgentBus;
 use crate::impls::chained_agentbus::ChainedMode;
-use crate::impls::fault_injecting_agentbus::FaultInjectingAgentBus;
 use crate::impls::latency_wrapper::LatencyWrapper;
 use crate::impls::retrying_agentbus::RetryingAgentBus;
 use crate::simulator::Simulator;
 use crate::write_cache::fixtures::MemoryCacheFixture;
 use crate::write_once_space::fixtures::FencedWriteOnceSpaceFixture;
 use crate::write_once_space::fixtures::HybridWriteOnceSpaceFixture;
-use crate::write_once_space::fixtures::simtest::AmbiguousOnceWriteOnceSpaceFixture;
 use crate::write_once_space::fixtures::simtest::CachingWriteOnceSpaceFixture;
 use crate::write_once_space::fixtures::simtest::ChanneledWriteOnceSpaceFixture;
-use crate::write_once_space::fixtures::simtest::FaultInjectingWriteOnceSpaceFixture;
 use crate::write_once_space::fixtures::simtest::InMemoryWriteOnceSpaceFixture;
 use crate::write_once_space::fixtures::simtest::SpaceProductionShape;
 
@@ -226,129 +215,6 @@ where
     }
 }
 
-/// Generic fixture for testing any AgentBus implementation with fault and latency injection
-pub struct FaultInjectingFixture<
-    F: SimulatorFixture + ConformanceFixture<Env = Simulator, Impl: agentbus_api::AgentBus + 'static>,
-> {
-    inner: F,
-    config: FaultConfig,
-    append_latency_ms: Uniform<u64>,
-    poll_latency_ms: Uniform<u64>,
-    metrics: Rc<dyn AgentBusMetrics>,
-}
-
-impl<F> FaultInjectingFixture<F>
-where
-    F: SimulatorFixture
-        + ConformanceFixture<Env = Simulator, Impl: agentbus_api::AgentBus + 'static>,
-{
-    pub fn new_with_config(simulator: Simulator, config: FaultConfig) -> Self {
-        Self::new_with_config_and_latency(
-            simulator,
-            config,
-            Uniform::new(0, 1).unwrap(),
-            Uniform::new(0, 1).unwrap(),
-        )
-    }
-
-    pub fn new_with_config_and_latency(
-        simulator: Simulator,
-        config: FaultConfig,
-        append_latency_ms: Uniform<u64>,
-        poll_latency_ms: Uniform<u64>,
-    ) -> Self {
-        Self::new_with_fixture_and_latency(
-            F::new(simulator),
-            config,
-            append_latency_ms,
-            poll_latency_ms,
-        )
-    }
-
-    pub fn new_with_fixture_and_latency(
-        inner: F,
-        config: FaultConfig,
-        append_latency_ms: Uniform<u64>,
-        poll_latency_ms: Uniform<u64>,
-    ) -> Self {
-        Self {
-            inner,
-            config,
-            append_latency_ms,
-            poll_latency_ms,
-            metrics: Rc::new(NoopMetrics),
-        }
-    }
-}
-
-impl<F> ConformanceFixture for FaultInjectingFixture<F>
-where
-    F: SimulatorFixture
-        + ConformanceFixture<Env = Simulator, Impl: agentbus_api::AgentBus + 'static>,
-{
-    type Env = Simulator;
-    type Impl = ObservableAgentBus<FaultInjectingAgentBus<F::Impl, Uniform<u64>>, Simulator>;
-
-    fn get_env(&self) -> Rc<Self::Env> {
-        self.inner.get_env()
-    }
-
-    fn create_impl(&self) -> Self::Impl {
-        let backing_bus = self.inner.create_impl();
-        let fault_bus = FaultInjectingAgentBus::new(
-            backing_bus,
-            self.config.clone(),
-            self.append_latency_ms,
-            self.poll_latency_ms,
-            self.inner.get_env(),
-        )
-        .expect("Failed to create FaultInjectingAgentBus");
-        ObservableAgentBus::new(
-            fault_bus,
-            Observability {
-                metrics: self.metrics.clone(),
-                logger: Rc::new(NoopLogger),
-                environment: self.inner.get_env(),
-            },
-        )
-    }
-}
-
-impl<F> SimulatorFixture for FaultInjectingFixture<F>
-where
-    F: SimulatorFixture
-        + ConformanceFixture<Env = Simulator, Impl: agentbus_api::AgentBus + 'static>,
-{
-    fn new(simulator: Simulator) -> Self {
-        Self::try_new_with_config(simulator, &TestConfig::default())
-            .expect("the default config should be valid")
-    }
-
-    /// The scenario's config goes to the wrapped bus fixture.
-    fn try_new_with_config(simulator: Simulator, config: &TestConfig) -> Result<Self> {
-        Ok(Self {
-            inner: F::try_new_with_config(simulator, config)?,
-            config: FaultConfig {
-                prob_lost: 0.0,
-                prob_commit_then_error: 0.0,
-                prob_error_then_commit: 0.0,
-            },
-            append_latency_ms: Uniform::new(0, 10).unwrap(),
-            poll_latency_ms: Uniform::new(0, 10).unwrap(),
-            metrics: Rc::new(NoopMetrics),
-        })
-    }
-}
-
-impl<F> TailWindowFixture for FaultInjectingFixture<F>
-where
-    F: SimulatorFixture + TailWindowFixture<Env = Simulator>,
-{
-    fn tail_window_size(&self) -> u64 {
-        self.inner.tail_window_size()
-    }
-}
-
 /// Generic fixture for testing ChainedAgentBus with configurable mode
 pub struct ChainedAgentBusGenericFixture<const MODE: u8> {
     agentbus: Backend<ChainedAgentBus>,
@@ -400,138 +266,11 @@ pub type ChainedAgentBusFixture = ChainedAgentBusGenericFixture<0>;
 /// Buggy poll mode for linearizability checker testing
 pub type ChainedAgentBusBuggyPollFixture = ChainedAgentBusGenericFixture<1>;
 
-// ===========================================================================
-// Fault fixtures for the annotation-driven failure-injection scenarios.
-//
-// Faults live in the *fixture* (not the scenario body) because space-level faults
-// are injected below the bus, where a scenario can't reach. A generic
-// `FaultFixture<Base, Mix>` bakes a fault `Mix` onto either fault family, so a
-// failure-injection scenario just pins `FaultFixture<Base, Mix>` via
-// `#[scenario_for]` instead of a hand-written per-fixture driver.
-// ===========================================================================
+// Fixture aliases, so registry entries and scenario pins stay readable.
+pub type BusSimpleMemory = SimpleMemoryFixture;
+pub type BusChanneledSvc = ChanneledSvcFixture<SimpleMemoryFixture>;
+pub type BusChained = ChainedAgentBusFixture;
 
-/// Fault fixtures constructible with an explicit [`FaultConfig`], so [`FaultFixture`]
-/// can bake a config generically over both the bus-level ([`FaultInjectingFixture`])
-/// and space-level ([`WriteOnceAgentBusV2GenericFixture`] over
-/// [`FaultInjectingWriteOnceSpaceFixture`]) families.
-pub trait WithFaultConfig: Sized {
-    fn with_fault_config(simulator: Simulator, config: FaultConfig) -> Self;
-}
-
-impl<F> WithFaultConfig for FaultInjectingFixture<F>
-where
-    F: SimulatorFixture
-        + ConformanceFixture<Env = Simulator, Impl: agentbus_api::AgentBus + 'static>,
-{
-    fn with_fault_config(simulator: Simulator, config: FaultConfig) -> Self {
-        Self::new_with_config(simulator, config)
-    }
-}
-
-impl<F, Q> WithFaultConfig
-    for WriteOnceAgentBusV2GenericFixture<FaultInjectingWriteOnceSpaceFixture<F>, Q>
-where
-    Q: Sequencer<Simulator> + 'static,
-    F: ConformanceFixture<Env = Simulator, Impl: WriteOnceSpace> + SimulatorFixture + 'static,
-    F::Impl: Clone + 'static,
-{
-    fn with_fault_config(simulator: Simulator, config: FaultConfig) -> Self {
-        Self::new_with_config(simulator, config)
-    }
-}
-
-impl<F, Q> WithFaultConfig
-    for WriteOnceAgentBusV2GenericFixture<
-        CachingWriteOnceSpaceFixture<FaultInjectingWriteOnceSpaceFixture<F>>,
-        Q,
-    >
-where
-    Q: Sequencer<Simulator> + 'static,
-    F: ConformanceFixture<Env = Simulator, Impl: WriteOnceSpace> + SimulatorFixture + 'static,
-    F::Impl: Clone + 'static,
-{
-    fn with_fault_config(simulator: Simulator, config: FaultConfig) -> Self {
-        let inner = FaultInjectingWriteOnceSpaceFixture::<F>::new_with_config(simulator, config);
-        Self::new(Rc::new(CachingWriteOnceSpaceFixture::from_fixture(inner)))
-    }
-}
-
-/// A fault mix encoded as a type, so it can be a `#[scenario_for]` pin parameter.
-pub trait FaultMix {
-    const CONFIG: FaultConfig;
-}
-
-/// Every append is silently lost.
-pub struct Lost;
-impl FaultMix for Lost {
-    const CONFIG: FaultConfig = FaultConfig {
-        prob_lost: 1.0,
-        prob_commit_then_error: 0.0,
-        prob_error_then_commit: 0.0,
-    };
-}
-
-/// Every append commits but returns an error to the caller.
-pub struct CommitThenError;
-impl FaultMix for CommitThenError {
-    const CONFIG: FaultConfig = FaultConfig {
-        prob_lost: 0.0,
-        prob_commit_then_error: 1.0,
-        prob_error_then_commit: 0.0,
-    };
-}
-
-/// Every append returns an error but later commits.
-pub struct ErrorThenCommit;
-impl FaultMix for ErrorThenCommit {
-    const CONFIG: FaultConfig = FaultConfig {
-        prob_lost: 0.0,
-        prob_commit_then_error: 0.0,
-        prob_error_then_commit: 1.0,
-    };
-}
-
-/// 25% of each fault type — exercises every legal commit ordering over enough runs.
-pub struct Mixed;
-impl FaultMix for Mixed {
-    const CONFIG: FaultConfig = FaultConfig {
-        prob_lost: 0.25,
-        prob_commit_then_error: 0.25,
-        prob_error_then_commit: 0.25,
-    };
-}
-
-/// Config-baking wrapper: builds the wrapped fault fixture `F` at `M::CONFIG`, so a
-/// `#[scenario_for(FaultFixture<Base, Mix>, ..)]` pin selects both the injection
-/// layer (via `Base`) and the fault mix (via `Mix`).
-pub struct FaultFixture<F, M>(F, PhantomData<M>);
-
-impl<F: WithFaultConfig, M: FaultMix> SimulatorFixture for FaultFixture<F, M> {
-    fn new(simulator: Simulator) -> Self {
-        Self(F::with_fault_config(simulator, M::CONFIG), PhantomData)
-    }
-}
-
-impl<F: ConformanceFixture, M> ConformanceFixture for FaultFixture<F, M> {
-    type Env = F::Env;
-    type Impl = F::Impl;
-
-    fn get_env(&self) -> Rc<Self::Env> {
-        self.0.get_env()
-    }
-
-    fn create_impl(&self) -> Self::Impl {
-        self.0.create_impl()
-    }
-}
-
-// Base fault fixtures, aliased so scenario pins stay readable. Bus-level faults are
-// injected at the AgentBus layer (which can reorder same-client proposals);
-// space-level faults are injected below the bus at the WriteOnceSpace layer (which
-// preserves per-client FIFO).
-pub type BusSimpleMemory = FaultInjectingFixture<SimpleMemoryFixture>;
-pub type BusChanneledSvc = FaultInjectingFixture<ChanneledSvcFixture<SimpleMemoryFixture>>;
-pub type BusChained = FaultInjectingFixture<ChainedAgentBusFixture>;
 /// The AgentBus each production server builds over durable storage, modeled
 /// with an in-memory conditional-write space: a `channeled_svc`
 /// `ChanneledAgentBus` over `WriteOnceAgentBusV2` with `WindowedSequencer` over a [`SpaceProductionShape`]. Each `create_impl` is a
@@ -540,45 +279,18 @@ pub type BusChained = FaultInjectingFixture<ChainedAgentBusFixture>;
 /// production adds are left out.
 pub type BusProductionShape =
     ChanneledSvcFixture<WriteOnceAgentBusV2GenericFixture<SpaceProductionShape, WindowedSequencer>>;
-pub type SpaceInMemoryV2 = WriteOnceAgentBusV2GenericFixture<
-    FaultInjectingWriteOnceSpaceFixture<InMemoryWriteOnceSpaceFixture>,
->;
-pub type SpaceCachingV2 = WriteOnceAgentBusV2GenericFixture<
-    CachingWriteOnceSpaceFixture<
-        FaultInjectingWriteOnceSpaceFixture<InMemoryWriteOnceSpaceFixture>,
-    >,
->;
-pub type SpaceChanneledV2 = WriteOnceAgentBusV2GenericFixture<
-    FaultInjectingWriteOnceSpaceFixture<ChanneledWriteOnceSpaceFixture>,
->;
-pub type SpaceAmbiguousWriteEmptyV2 = WriteOnceAgentBusV2GenericFixture<
-    AmbiguousOnceWriteOnceSpaceFixture<InMemoryWriteOnceSpaceFixture, false>,
->;
-pub type SpaceAmbiguousWriteOccupiedV2 = WriteOnceAgentBusV2GenericFixture<
-    AmbiguousOnceWriteOnceSpaceFixture<InMemoryWriteOnceSpaceFixture, true>,
->;
-pub type SpaceInMemoryV2Windowed = WriteOnceAgentBusV2GenericFixture<
-    FaultInjectingWriteOnceSpaceFixture<InMemoryWriteOnceSpaceFixture>,
-    WindowedSequencer,
->;
+pub type SpaceInMemoryV2 = WriteOnceAgentBusV2GenericFixture<InMemoryWriteOnceSpaceFixture>;
+pub type SpaceCachingV2 =
+    WriteOnceAgentBusV2GenericFixture<CachingWriteOnceSpaceFixture<InMemoryWriteOnceSpaceFixture>>;
+pub type SpaceChanneledV2 = WriteOnceAgentBusV2GenericFixture<ChanneledWriteOnceSpaceFixture>;
+pub type SpaceInMemoryV2Windowed =
+    WriteOnceAgentBusV2GenericFixture<InMemoryWriteOnceSpaceFixture, WindowedSequencer>;
 pub type SpaceCachingV2Windowed = WriteOnceAgentBusV2GenericFixture<
-    CachingWriteOnceSpaceFixture<
-        FaultInjectingWriteOnceSpaceFixture<InMemoryWriteOnceSpaceFixture>,
-    >,
+    CachingWriteOnceSpaceFixture<InMemoryWriteOnceSpaceFixture>,
     WindowedSequencer,
 >;
-pub type SpaceChanneledV2Windowed = WriteOnceAgentBusV2GenericFixture<
-    FaultInjectingWriteOnceSpaceFixture<ChanneledWriteOnceSpaceFixture>,
-    WindowedSequencer,
->;
-pub type SpaceAmbiguousWriteEmptyV2Windowed = WriteOnceAgentBusV2GenericFixture<
-    AmbiguousOnceWriteOnceSpaceFixture<InMemoryWriteOnceSpaceFixture, false>,
-    WindowedSequencer,
->;
-pub type SpaceAmbiguousWriteOccupiedV2Windowed = WriteOnceAgentBusV2GenericFixture<
-    AmbiguousOnceWriteOnceSpaceFixture<InMemoryWriteOnceSpaceFixture, true>,
-    WindowedSequencer,
->;
+pub type SpaceChanneledV2Windowed =
+    WriteOnceAgentBusV2GenericFixture<ChanneledWriteOnceSpaceFixture, WindowedSequencer>;
 
 /// Write-once buses over fenced conditional storage, with durable test outcomes.
 pub type SpaceFencedV2 = WriteOnceAgentBusV2GenericFixture<

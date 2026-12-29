@@ -21,15 +21,12 @@ use anyhow::Result;
 use conformance::ConformanceFixture;
 use conformance::TestConfig;
 use fbinit::FacebookInit;
-use rand::distr::Uniform;
 
 use super::IntegrationFixture;
 use super::SimulatorFixture;
 use super::TailWindowFixture;
-use crate::common::fault_config::FaultConfig;
 use crate::simulator::Simulator;
 use crate::write_once_space::fixtures::WriteOnceSpaceTestFixture;
-use crate::write_once_space::fixtures::simtest::FaultInjectingWriteOnceSpaceFixture;
 
 /// Generic fixture for WriteOnceAgentBusV2 composed from WriteOnceSpace fixtures.
 ///
@@ -111,35 +108,5 @@ where
     async fn new_async(fb: FacebookInit) -> Result<Self> {
         let space_fixture = Rc::new(WOF::new_async(fb).await?);
         Ok(Self::new(space_fixture))
-    }
-}
-
-impl<F, Q> WriteOnceAgentBusV2GenericFixture<FaultInjectingWriteOnceSpaceFixture<F>, Q>
-where
-    F: ConformanceFixture<Env = Simulator, Impl: WriteOnceSpace> + SimulatorFixture + 'static,
-    F::Impl: Clone + 'static,
-{
-    pub fn new_with_config(simulator: Simulator, config: FaultConfig) -> Self {
-        let space_fixture = Rc::new(FaultInjectingWriteOnceSpaceFixture::new_with_config(
-            simulator, config,
-        ));
-        Self::new(space_fixture)
-    }
-
-    pub fn new_with_config_and_latency(
-        simulator: Simulator,
-        config: FaultConfig,
-        write_latency_ms: Uniform<u64>,
-        read_latency_ms: Uniform<u64>,
-    ) -> Self {
-        let space_fixture = Rc::new(
-            FaultInjectingWriteOnceSpaceFixture::new_with_config_and_latency(
-                simulator,
-                config,
-                write_latency_ms,
-                read_latency_ms,
-            ),
-        );
-        Self::new(space_fixture)
     }
 }

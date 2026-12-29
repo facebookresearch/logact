@@ -14,7 +14,6 @@
     reason = "a sharded build keeps only some fixtures' tests, so the other fixtures' imports go unused"
 )]
 
-use agentbus_tests::fixtures::simtest::FaultInjectingFixture;
 use agentbus_tests::fixtures::simtest::SimpleMemoryFixture;
 use logact_commit_service_common_engine::StaticConfigPolicyProvider;
 use logact_commit_service_tests::commit_service_sim_suite;

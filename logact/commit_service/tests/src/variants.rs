@@ -32,7 +32,7 @@ macro_rules! commit_service_fixtures {
         // production topology with the bus behind its own `channeled_svc` channel.
         $cb!(
             [
-                $crate::fixtures::ChanneledSvcCommitServiceFixture<$crate::fixtures::ReplayCommitServiceFixture<FaultInjectingFixture<SimpleMemoryFixture>, $crate::fixtures::SharedStorage>>,
+                $crate::fixtures::ChanneledSvcCommitServiceFixture<$crate::fixtures::ReplayCommitServiceFixture<SimpleMemoryFixture, $crate::fixtures::SharedStorage>>,
                 channeled_svc_replay_simple_memory,
                 sim
             ]
@@ -50,7 +50,7 @@ macro_rules! commit_service_fixtures {
         // storage, over the same two buses.
         $cb!(
             [
-                $crate::fixtures::ChanneledSvcCommitServiceFixture<$crate::fixtures::ReplayCommitServiceFixture<FaultInjectingFixture<SimpleMemoryFixture>, $crate::fixtures::replay::SharedStorage>>,
+                $crate::fixtures::ChanneledSvcCommitServiceFixture<$crate::fixtures::ReplayCommitServiceFixture<SimpleMemoryFixture, $crate::fixtures::replay::SharedStorage>>,
                 channeled_svc_replay_shared_simple_memory,
                 sim
             ]
@@ -67,7 +67,7 @@ macro_rules! commit_service_fixtures {
         // Observability decorator over a single replay service and over a router.
         $cb!(
             [
-                ObservableCommitServiceFixture<$crate::fixtures::ReplayCommitServiceFixture<FaultInjectingFixture<SimpleMemoryFixture>, $crate::fixtures::SharedStorage>>,
+                ObservableCommitServiceFixture<$crate::fixtures::ReplayCommitServiceFixture<SimpleMemoryFixture, $crate::fixtures::SharedStorage>>,
                 observable_replay_simple_memory,
                 sim
             ]
@@ -87,14 +87,6 @@ macro_rules! commit_service_fixtures {
         $cb!([RandomRoutingCommitServiceFixture<SimpleMemoryFixture>, random_routing, sim] $(, $ctx)?);
         $cb!([$crate::fixtures::RandomRoutingCommitServiceFixture<agentbus_tests::fixtures::simtest::SpaceFencedV2Windowed>, random_routing_fenced, sim] $(, $ctx)?);
         $cb!([$crate::fixtures::RandomRoutingCommitServiceFixture<agentbus_tests::fixtures::simtest::SpaceHybridV2Windowed>, random_routing_hybrid, sim] $(, $ctx)?);
-        $cb!(
-            [
-                RandomRoutingCommitServiceFixture<FaultInjectingFixture<SimpleMemoryFixture>>,
-                random_routing_fault,
-                sim
-            ]
-            $(, $ctx)?
-        );
         // Standalone in-memory implementation with its own local bus.
         $cb!([InMemCommitServiceFixture, inmem, sim] $(, $ctx)?);
         // Replay-based implementations over every AgentBus backend, one per
@@ -133,14 +125,6 @@ macro_rules! commit_service_fixtures {
                 $crate::fixtures::LeaseBasedTestPolicyProvider
             >,
             lease_random_routing,
-            sim
-        ] $(, $ctx)?);
-        $cb!([
-            $crate::fixtures::RandomRoutingCommitServiceFixture<
-                FaultInjectingFixture<SimpleMemoryFixture>,
-                $crate::fixtures::LeaseBasedTestPolicyProvider
-            >,
-            lease_random_routing_fault,
             sim
         ] $(, $ctx)?);
     };

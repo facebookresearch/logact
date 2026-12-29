@@ -22,14 +22,10 @@ use agentbus_writeonce::RetryingWriteOnceSpace;
 use anyhow::Result;
 use conformance::ConformanceFixture;
 use conformance::TestConfig;
-use rand::distr::Uniform;
 
-use crate::common::fault_config::FaultConfig;
 use crate::conditional_write_space::fixtures::simtest::InMemoryConditionalWriteSpaceFixture;
 use crate::fixtures::SimulatorFixture;
 use crate::fixtures::TEST_WINDOW_SIZE;
-use crate::impls::fault_injecting_write_once_space::AmbiguousOnceWriteOnceSpace;
-use crate::impls::fault_injecting_write_once_space::FaultInjectingWriteOnceSpace;
 use crate::impls::latency_wrapper::LatencyWrapper;
 use crate::simulator::Simulator;
 use crate::write_once_space::fixtures::WriteOnceAdapterFixture;
@@ -242,135 +238,6 @@ impl SimulatorFixture for ChanneledWriteOnceSpaceFixture {
         Ok(Self {
             space: backend(channeled_space, &env, config),
             env,
-        })
-    }
-}
-
-/// Fixture that injects one ambiguous write into an in-memory write-once space.
-pub struct AmbiguousOnceWriteOnceSpaceFixture<F, const APPLY_AMBIGUOUS_WRITE: bool> {
-    inner: F,
-}
-
-impl<F, const APPLY_AMBIGUOUS_WRITE: bool> ConformanceFixture
-    for AmbiguousOnceWriteOnceSpaceFixture<F, APPLY_AMBIGUOUS_WRITE>
-where
-    F: ConformanceFixture<Env = Simulator, Impl: WriteOnceSpace> + SimulatorFixture,
-    F::Impl: Clone + 'static,
-{
-    type Env = Simulator;
-    type Impl = AmbiguousOnceWriteOnceSpace<F::Impl>;
-
-    fn get_env(&self) -> Rc<Self::Env> {
-        self.inner.get_env()
-    }
-
-    fn create_impl(&self) -> Self::Impl {
-        AmbiguousOnceWriteOnceSpace::new(
-            self.inner.create_impl(),
-            APPLY_AMBIGUOUS_WRITE,
-            self.inner.get_env(),
-        )
-    }
-}
-
-impl<F, const APPLY_AMBIGUOUS_WRITE: bool> SimulatorFixture
-    for AmbiguousOnceWriteOnceSpaceFixture<F, APPLY_AMBIGUOUS_WRITE>
-where
-    F: ConformanceFixture<Env = Simulator, Impl: WriteOnceSpace> + SimulatorFixture,
-    F::Impl: Clone + 'static,
-{
-    fn new(simulator: Simulator) -> Self {
-        Self {
-            inner: F::new(simulator),
-        }
-    }
-}
-
-/// Generic fixture that wraps any WriteOnceSpace fixture with fault injection
-pub struct FaultInjectingWriteOnceSpaceFixture<
-    F: ConformanceFixture<Env = Simulator, Impl: WriteOnceSpace> + SimulatorFixture,
-> {
-    inner: F,
-    config: FaultConfig,
-    write_latency_ms: Uniform<u64>,
-    read_latency_ms: Uniform<u64>,
-}
-
-impl<F> FaultInjectingWriteOnceSpaceFixture<F>
-where
-    F: ConformanceFixture<Env = Simulator, Impl: WriteOnceSpace> + SimulatorFixture,
-    F::Impl: Clone + 'static,
-{
-    pub fn new_with_config(simulator: Simulator, config: FaultConfig) -> Self {
-        Self::new_with_config_and_latency(
-            simulator,
-            config,
-            Uniform::new(0, 1).unwrap(),
-            Uniform::new(0, 1).unwrap(),
-        )
-    }
-
-    pub fn new_with_config_and_latency(
-        simulator: Simulator,
-        config: FaultConfig,
-        write_latency_ms: Uniform<u64>,
-        read_latency_ms: Uniform<u64>,
-    ) -> Self {
-        Self {
-            inner: F::new(simulator),
-            config,
-            write_latency_ms,
-            read_latency_ms,
-        }
-    }
-}
-
-impl<F> ConformanceFixture for FaultInjectingWriteOnceSpaceFixture<F>
-where
-    F: ConformanceFixture<Env = Simulator, Impl: WriteOnceSpace> + SimulatorFixture,
-    F::Impl: Clone + 'static,
-{
-    type Env = Simulator;
-    type Impl = FaultInjectingWriteOnceSpace<F::Impl, Uniform<u64>>;
-
-    fn get_env(&self) -> Rc<Self::Env> {
-        self.inner.get_env()
-    }
-
-    fn create_impl(&self) -> Self::Impl {
-        let backing_space = self.inner.create_impl();
-        FaultInjectingWriteOnceSpace::new(
-            backing_space,
-            self.config.clone(),
-            self.write_latency_ms,
-            self.read_latency_ms,
-            self.inner.get_env(),
-        )
-        .expect("Failed to create FaultInjectingWriteOnceSpace")
-    }
-}
-
-impl<F> SimulatorFixture for FaultInjectingWriteOnceSpaceFixture<F>
-where
-    F: ConformanceFixture<Env = Simulator, Impl: WriteOnceSpace> + SimulatorFixture,
-    F::Impl: Clone + 'static,
-{
-    fn new(simulator: Simulator) -> Self {
-        Self::try_new_with_config(simulator, &TestConfig::default())
-            .expect("the default config should be valid")
-    }
-
-    /// The scenario's config goes to the wrapped space fixture.
-    fn try_new_with_config(simulator: Simulator, config: &TestConfig) -> Result<Self> {
-        Ok(Self {
-            inner: F::try_new_with_config(simulator, config)?,
-            config: FaultConfig {
-                prob_lost: 0.0,
-                prob_commit_then_error: 0.0,
-                prob_error_then_commit: 0.0,
-            },
-            write_latency_ms: Uniform::new(0, 10).unwrap(),
-            read_latency_ms: Uniform::new(0, 10).unwrap(),
         })
     }
 }

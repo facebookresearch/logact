@@ -190,16 +190,6 @@ mod defs {
         suffix = replay_simple_memory,
         sim_only
     )]
-    #[scenario_for(
-        counter_suite::fixtures::CommitServiceCounterFixture<
-            logact_commit_service_tests::fixtures::ReplayCommitServiceFixture<
-                agentbus_tests::fixtures::simtest::FaultInjectingFixture<agentbus_tests::fixtures::simtest::SimpleMemoryFixture>,
-                logact_commit_service_tests::fixtures::replay::SharedStorage,
-            >
-        >,
-        suffix = replay_fault,
-        sim_only
-    )]
     pub async fn run_counter_with_denials<F>(fixture: &F) -> Result<()>
     where
         F: CommitServiceCounterTestFixture,

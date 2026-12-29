@@ -74,11 +74,9 @@ the suite's `scenario_mods = [..]`.
 
 Almost every AgentBus test is a scenario:
 
-- **Failure injection** is expressed with `#[scenario_for]` pinning
-  `FaultFixture<Base, Mix>` fixtures (`scenarios/fault_injection.rs`). Faults live in
-  the fixture — not a runtime wrapper — because space-level faults are injected below
-  the bus, where a scenario body can't reach; the shared assertion logic is in
-  `fault_injection_helpers.rs`.
+- **Failures** come from the simulator's latency and loss: a scenario sets
+  `latency_ms` and `loss`, and requests are lost, time out, or land after their
+  caller gives up (`scenarios/retry.rs`).
 - The **buggy-linearizability** check is a seeded `#[scenario_for]`
   (`run_buggy_poll_is_caught` in `scenarios/lin_test`): it asserts the checker
   *catches* a deliberately-buggy fixture at a fixed seed.
