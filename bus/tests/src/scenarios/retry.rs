@@ -17,6 +17,7 @@ mod defs {
     use agent_bus_proto_rust::agent_bus::*;
     use agentbus_api::AgentBus;
     use agentbus_api::AgentBusError;
+    use agentbus_api::RetryConfig;
     use agentbus_api::environment::Environment;
     use agentbus_simulator::Simulator;
     use anyhow::Result;
@@ -26,10 +27,20 @@ mod defs {
     use crate::common::helpers::append_string_intention;
     use crate::common::helpers::read_linearizable_snapshot;
     use crate::fixtures::AgentBusTestFixture;
+    use crate::impls::retrying_agentbus::RetryingAgentBus;
 
     /// Longer than a request still in flight when injection stops can take to
     /// land: these scenarios' hops take at most 65s.
     const DRAIN: Duration = Duration::from_secs(120);
+
+    /// `bus`, retrying each read up to 30 times. Each read makes several storage
+    /// calls, and an attempt fails if any of them times out, so it takes more
+    /// attempts than one storage call does.
+    fn with_read_retries<B, E>(bus: B, env: Rc<E>) -> RetryingAgentBus<B, E> {
+        let retry = RetryConfig::try_new(30, Duration::from_millis(10), Duration::from_secs(1))
+            .expect("the retry policy should be valid");
+        RetryingAgentBus::new(bus, env, retry)
+    }
 
     fn texts(entries: &[BusEntry]) -> Vec<String> {
         entries
@@ -61,14 +72,14 @@ mod defs {
         }
     }
 
-    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05, retry)]
+    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05)]
     pub async fn run_test_reads_under_loss_succeed<F>(fixture: &F) -> Result<()>
     where
         F: AgentBusTestFixture + ConformanceFixture<Env = Simulator>,
     {
         const ENTRIES: i64 = 5;
         let env = fixture.get_env();
-        let bus = fixture.create_impl();
+        let bus = with_read_retries(fixture.create_impl(), env.clone());
         let bus_id = format!("retry-{}", env.with_rng(|rng| rng.random::<u64>()));
         let id = Some(BusId {
             agent_bus_id: bus_id.clone(),
@@ -110,7 +121,7 @@ mod defs {
         Ok(())
     }
 
-    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05, retry)]
+    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05)]
     pub async fn run_test_appends_under_loss_land_at_most_once<F>(fixture: &F) -> Result<()>
     where
         F: AgentBusTestFixture + ConformanceFixture<Env = Simulator>,
@@ -119,7 +130,7 @@ mod defs {
     }
 
     // Clients share servers, so appends through one server run concurrently.
-    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05, retry)]
+    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05)]
     pub async fn run_test_concurrent_appends_under_loss_land_at_most_once<F>(
         fixture: &F,
     ) -> Result<()>
@@ -142,7 +153,7 @@ mod defs {
         let env = fixture.get_env();
         let bus_id = format!("retry-{}", env.with_rng(|rng| rng.random::<u64>()));
         let servers: Vec<_> = (0..servers)
-            .map(|_| Rc::new(fixture.create_impl()))
+            .map(|_| Rc::new(with_read_retries(fixture.create_impl(), env.clone())))
             .collect();
 
         let tasks: Vec<_> = (0..clients)
@@ -177,14 +188,18 @@ mod defs {
         env.latency_injector().disable();
         env.sleep(DRAIN).await;
         let bus = fixture.create_impl();
+        // Reading fails on a hole, and skips the junk that fills a failed
+        // append's position.
         let (entries, tail) =
             read_linearizable_snapshot(&bus, bus_id.clone(), 0, None, &*env, None).await;
         let log = texts(&entries);
-        assert_eq!(log.len() as i64, tail, "the log should have no holes");
         let positions: HashMap<&str, i64> = log
             .iter()
-            .enumerate()
-            .map(|(position, text)| (text.as_str(), position as i64))
+            .zip(&entries)
+            .map(|(text, entry)| {
+                let header = entry.header.as_ref().expect("an entry has a header");
+                (text.as_str(), header.log_position)
+            })
             .collect();
         assert_eq!(
             positions.len(),
