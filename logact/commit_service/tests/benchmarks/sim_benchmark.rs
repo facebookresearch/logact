@@ -53,9 +53,6 @@ struct Args {
     /// Draw latencies from a Zipf distribution with this exponent.
     #[arg(long)]
     zipf: Option<f64>,
-    /// Retry the bottom-most APIs.
-    #[arg(long)]
-    retry: bool,
     /// Probability that a routed request goes to its bus's home service.
     #[arg(long)]
     sticky: Option<f64>,
@@ -88,7 +85,6 @@ fn with_overrides(mut config: TestConfig, args: &Args) -> Result<TestConfig> {
         }
         config.latency = Some(latency);
     }
-    config.retry |= args.retry;
     if let Some(sticky) = args.sticky {
         anyhow::ensure!((0.0..=1.0).contains(&sticky), "--sticky must be in [0, 1]");
         config.sticky = Some(sticky);

@@ -8,6 +8,7 @@
 //! RetryingAgentBus: retries the reads of an AgentBus.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use agentbus_api::Environment;
 use agentbus_api::RetryConfig;
@@ -45,6 +46,15 @@ impl<B, E> RetryingAgentBus<B, E> {
             config,
         }
     }
+}
+
+/// `bus`, retrying each read up to 30 times. Each read makes several storage
+/// calls, and an attempt fails if any of them times out, so it takes more
+/// attempts than one storage call does.
+pub fn with_read_retries<B, E>(bus: B, environment: Rc<E>) -> RetryingAgentBus<B, E> {
+    let config = RetryConfig::try_new(30, Duration::from_millis(10), Duration::from_secs(1))
+        .expect("the retry policy should be valid");
+    RetryingAgentBus::new(bus, environment, config)
 }
 
 fn decide(error: &AgentBusError) -> RetryDecision {

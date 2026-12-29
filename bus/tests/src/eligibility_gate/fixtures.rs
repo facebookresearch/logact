@@ -48,10 +48,6 @@ fn backend<G>(gate: G, env: &Rc<Simulator>) -> Backend<G> {
 
 fn check_config(config: &TestConfig) -> Result<()> {
     anyhow::ensure!(config.ttl.is_none(), "eligibility decisions do not expire");
-    anyhow::ensure!(
-        !config.retry,
-        "gate scenarios build their own retrying gates"
-    );
     Ok(())
 }
 

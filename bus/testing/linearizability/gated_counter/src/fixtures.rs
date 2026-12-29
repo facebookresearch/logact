@@ -12,6 +12,7 @@ use anyhow::Result;
 use conformance::ConformanceFixture;
 use conformance::SimulatorFixture;
 use conformance::TestConfig;
+use counter_suite::commit_service::RetriedReads;
 use logact_commit_service_api::CommitSvc;
 use logact_commit_service_tests::fixtures::DeciderPolicyFixture;
 
@@ -45,9 +46,9 @@ where
 {
     type Env = Simulator;
     type Impl = CommitServiceGatedCounterImplementation<
-        F::Impl,
+        RetriedReads<F::Impl>,
         F::Controller,
-        <F::Impl as CommitSvc>::Bus,
+        <RetriedReads<F::Impl> as CommitSvc>::Bus,
     >;
 
     fn get_env(&self) -> Rc<Self::Env> {

@@ -26,6 +26,8 @@ use agentbus_api::BusResult;
 use agentbus_api::Environment;
 use agentbus_simulator::Simulator;
 use agentbus_tests::decisions::DecisionReader;
+use agentbus_tests::impls::retrying_agentbus::RetryingAgentBus;
+use agentbus_tests::impls::retrying_agentbus::with_read_retries;
 use anyhow::Context as _;
 use anyhow::Result;
 use linearizability::history::Observation;
@@ -43,6 +45,7 @@ use logact_commit_service_api::CommitIntentionCommand;
 use logact_commit_service_api::CommitIntentionOutcome;
 use logact_commit_service_api::CommitResult;
 use logact_commit_service_api::CommitSvc;
+use logact_commit_service_api::CreateBusCommand;
 use logact_commit_service_tests::fixtures::CommitServiceTestFixture;
 use logact_commit_service_tests::fixtures::DeciderPolicyFixture;
 use logact_commit_service_tests::fixtures::SettableDeciderPolicy as _;
@@ -62,6 +65,11 @@ type CounterLog = BTreeMap<i64, (CounterCommand, Option<bool>)>;
 
 /// The reason V1 records when it aborts an intention it found no decision for.
 const FORCED_ABORT_REASON: &str = "no decision before the log was drained";
+
+/// The most entries a client reads at once. A read makes a storage call per
+/// entry and fails if any of them does, so under loss only short reads get
+/// through [`RetriedReads`].
+pub const READ_PAGE_ENTRIES: i32 = 8;
 
 #[derive(Default)]
 struct CounterReplay {
@@ -133,6 +141,50 @@ impl CounterReplay {
     }
 }
 
+/// `service`, as a client sees it over lossy hops: it retries reads of the
+/// service's bus, but not commits, which are not idempotent.
+pub struct RetriedReads<S: CommitSvc> {
+    service: S,
+    bus: RetryingAgentBus<S::Bus, Simulator>,
+}
+
+impl<S: CommitSvc<Bus: Clone> + Clone> Clone for RetriedReads<S> {
+    fn clone(&self) -> Self {
+        Self {
+            service: self.service.clone(),
+            bus: self.bus.clone(),
+        }
+    }
+}
+
+impl<S: CommitSvc<Bus: Clone>> RetriedReads<S> {
+    pub fn new(service: S, environment: Rc<Simulator>) -> Self {
+        Self {
+            bus: with_read_retries(service.agent_bus().clone(), environment),
+            service,
+        }
+    }
+}
+
+impl<S: CommitSvc> CommitSvc for RetriedReads<S> {
+    type Bus = RetryingAgentBus<S::Bus, Simulator>;
+
+    fn agent_bus(&self) -> &Self::Bus {
+        &self.bus
+    }
+
+    async fn create_bus(&self, request: CreateBusCommand) -> CommitResult<()> {
+        self.service.create_bus(request).await
+    }
+
+    async fn commit_intention(
+        &self,
+        request: CommitIntentionCommand,
+    ) -> CommitResult<CommitIntentionOutcome> {
+        self.service.commit_intention(request).await
+    }
+}
+
 pub struct CommitServiceCounter<S> {
     service: S,
     environment: Rc<Simulator>,
@@ -148,7 +200,7 @@ impl<S> CommitServiceCounter<S> {
             environment,
             agent_id,
             replay: RefCell::new(CounterReplay::default()),
-            max_poll_entries: 1000,
+            max_poll_entries: READ_PAGE_ENTRIES,
         }
     }
 }
@@ -300,7 +352,7 @@ where
     fixture: Rc<F>,
     environment: Rc<Simulator>,
     agent_id: String,
-    clients: Rc<RefCell<Vec<Rc<CommitServiceCounter<F::Impl>>>>>,
+    clients: Rc<RefCell<Vec<Rc<CommitServiceCounter<RetriedReads<F::Impl>>>>>>,
 }
 
 impl<F> CommitServiceCounterImplementation<F>
@@ -340,9 +392,9 @@ where
 impl<F> LinearizabilityImplementation for CommitServiceCounterImplementation<F>
 where
     F: CommitServiceTestFixture<Env = Simulator>,
-    F::Impl: 'static,
+    F::Impl: CommitSvc<Bus: Clone> + 'static,
 {
-    type Object = CommitServiceCounter<F::Impl>;
+    type Object = CommitServiceCounter<RetriedReads<F::Impl>>;
 
     fn environment(&self) -> Rc<Simulator> {
         self.environment.clone()
@@ -350,7 +402,7 @@ where
 
     fn create(&self, _client: usize) -> Rc<Self::Object> {
         let client = Rc::new(CommitServiceCounter::new(
-            self.fixture.create_impl(),
+            RetriedReads::new(self.fixture.create_impl(), self.environment.clone()),
             self.agent_id.clone(),
             self.environment.clone(),
         ));
@@ -457,7 +509,7 @@ fn verify_log_evidence(
 pub async fn run_counter_with_denials<F>(fixture: Rc<F>) -> Result<()>
 where
     F: DeciderPolicyFixture<Env = Simulator>,
-    F::Impl: 'static,
+    F::Impl: CommitSvc<Bus: Clone> + 'static,
 {
     fixture
         .set_decider_policy(DeciderPolicy::FirstBooleanWins)

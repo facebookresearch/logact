@@ -22,6 +22,7 @@ mod defs {
     use linearizability::object::LinearizabilityImplementation;
     use linearizability::object::LinearizableObject;
     use linearizability::object::run_linearizability_test;
+    use logact_commit_service_api::CommitSvc;
     use logact_commit_service_tests::fixtures::DeciderPolicyFixture;
 
     use crate::commit_service::CommitServiceCounter;
@@ -60,7 +61,7 @@ mod defs {
         check_counter_linearizability(fixture, 3, 8).await
     }
 
-    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05, retry)]
+    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05)]
     pub async fn run_counter_linearizability_2x2<F>(fixture: &F) -> Result<()>
     where
         F: ConformanceFixture<Env = Simulator>,
@@ -70,7 +71,7 @@ mod defs {
         check_counter_linearizability(fixture, 2, 2).await
     }
 
-    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05, retry)]
+    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05)]
     pub async fn run_counter_linearizability_4x5<F>(fixture: &F) -> Result<()>
     where
         F: ConformanceFixture<Env = Simulator>,
@@ -85,7 +86,6 @@ mod defs {
         latency_ms = 65000,
         zipf = 1.2,
         loss = 0.05,
-        retry,
         max_iterations = 4000000
     )]
     pub async fn run_counter_linearizability_3x100<F>(fixture: &F) -> Result<()>
@@ -97,7 +97,7 @@ mod defs {
         check_counter_linearizability(fixture, 3, 100).await
     }
 
-    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05, retry)]
+    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05)]
     pub async fn run_counter_linearizability_10x3<F>(fixture: &F) -> Result<()>
     where
         F: ConformanceFixture<Env = Simulator>,
@@ -194,7 +194,7 @@ mod defs {
     where
         F: CommitServiceCounterTestFixture,
         F::Inner: DeciderPolicyFixture,
-        <F::Inner as ConformanceFixture>::Impl: 'static,
+        <F::Inner as ConformanceFixture>::Impl: CommitSvc<Bus: Clone> + 'static,
     {
         execute_counter_with_denials(fixture.inner()).await
     }

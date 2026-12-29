@@ -63,10 +63,6 @@
 //! task polls (default `agentbus_simulator::DEFAULT_MAX_ITERATIONS`), which catches
 //! infinite loops, for a scenario that is just long. It requires `sim_only`.
 //!
-//! `#[scenario(sim_only, retry)]` wraps the bottom-most APIs a fixture builds in
-//! their retrying wrappers (e.g. `RetryingWriteOnceSpace`), with the fixed policy
-//! of `conformance::TestConfig::retry_config`. It requires `sim_only`.
-//!
 //! `#[scenario(sim_only, cardinality = N)]` (N > 1) marks a *determinism* scenario:
 //! the driver runs it N times on fresh fixtures built from one held-fixed seed
 //! (optionally pinned via `seed = <int>`) and asserts identical output, via
@@ -134,7 +130,6 @@ struct ConfigArgs {
     zipf: Option<LitFloat>,
     sticky: Option<LitFloat>,
     max_iterations: Option<LitInt>,
-    retry: bool,
 }
 
 impl ConfigArgs {
@@ -167,8 +162,6 @@ impl ConfigArgs {
                 ));
             }
             self.max_iterations = Some(max_iterations);
-        } else if key == "retry" {
-            self.retry = true;
         } else {
             return Ok(false);
         }
@@ -184,9 +177,6 @@ impl ConfigArgs {
         }
         if self.zipf.is_some() && self.latency_ms.is_none() {
             return Err(input.error("`zipf` requires `latency_ms`"));
-        }
-        if self.retry && envs != "sim_only" {
-            return Err(input.error("`retry` requires `sim_only`"));
         }
         if self.sticky.is_some() && envs != "sim_only" {
             return Err(input.error("`sticky` requires `sim_only`"));
@@ -204,7 +194,6 @@ impl ConfigArgs {
             && self.loss.is_none()
             && self.sticky.is_none()
             && self.max_iterations.is_none()
-            && !self.retry
         {
             return None;
         }
@@ -238,7 +227,6 @@ impl ConfigArgs {
                 })
             }
         };
-        let retry = self.retry;
         let sticky = match &self.sticky {
             Some(sticky) => some(quote! { #sticky }),
             None => quote! { ::core::option::Option::None },
@@ -251,7 +239,6 @@ impl ConfigArgs {
             ::conformance::TestConfig {
                 ttl: #ttl,
                 latency: #latency,
-                retry: #retry,
                 sticky: #sticky,
                 max_iterations: #max_iterations,
             }
@@ -295,7 +282,7 @@ impl Parse for ScenarioForArgs {
             } else if !config.parse_key(&key, input)? {
                 return Err(syn::Error::new_spanned(
                     key,
-                    "expected `suffix = <ident>`, `seed = <int>`, `ttl_ms = <int>`, `latency_ms = <int>`, `loss = <float>`, `zipf = <float>`, `sticky = <float>`, `max_iterations = <int>`, `retry`, `sim_only`, or `int_only`",
+                    "expected `suffix = <ident>`, `seed = <int>`, `ttl_ms = <int>`, `latency_ms = <int>`, `loss = <float>`, `zipf = <float>`, `sticky = <float>`, `max_iterations = <int>`, `sim_only`, or `int_only`",
                 ));
             }
         }
@@ -364,7 +351,7 @@ impl Parse for ScenarioArgs {
             } else if !config.parse_key(&key, input)? {
                 return Err(syn::Error::new_spanned(
                     key,
-                    "expected `sim_only`, `int_only`, `cardinality = <int>`, `seed = <int>`, `ttl_ms = <int>`, `latency_ms = <int>`, `loss = <float>`, `zipf = <float>`, `sticky = <float>`, `max_iterations = <int>`, or `retry`",
+                    "expected `sim_only`, `int_only`, `cardinality = <int>`, `seed = <int>`, `ttl_ms = <int>`, `latency_ms = <int>`, `loss = <float>`, `zipf = <float>`, `sticky = <float>`, or `max_iterations = <int>`",
                 ));
             }
         }
@@ -784,15 +771,12 @@ mod tests {
         }
     }
 
+    /// Scenarios wrap their own clients in retrying wrappers.
     #[test]
-    fn parses_scenario_retry() {
-        let args = syn::parse_str::<ScenarioArgs>("sim_only, latency_ms = 20, retry").unwrap();
-        assert!(args.config.retry);
-        assert!(args.config.test_config().is_some());
-        assert!(syn::parse_str::<ScenarioArgs>("retry").is_err());
-        assert!(syn::parse_str::<ScenarioArgs>("int_only, retry").is_err());
+    fn rejects_retry() {
+        assert!(syn::parse_str::<ScenarioArgs>("sim_only, retry").is_err());
         assert!(
-            syn::parse_str::<ScenarioForArgs>("Fixture, suffix = test, sim_only, retry").is_ok()
+            syn::parse_str::<ScenarioForArgs>("Fixture, suffix = test, sim_only, retry").is_err()
         );
     }
 }

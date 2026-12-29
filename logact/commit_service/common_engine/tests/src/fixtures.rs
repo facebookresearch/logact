@@ -16,8 +16,6 @@ use std::rc::Rc;
 use agentbus_simulator::Simulator;
 use anyhow::Result;
 use conformance::TestConfig;
-use logact_commit_service_common_engine::RetryConfig;
-use logact_commit_service_common_engine::RetryingStorage;
 use logact_commit_service_common_engine::Storage;
 
 pub mod fault_injecting;
@@ -51,13 +49,9 @@ pub trait EnvStorageFixture: StorageTestFixture<Env = Simulator> {
 }
 
 /// The bottom-most storage a simulator fixture builds: `storage` behind the
-/// simulator's injected latency and, with `retry`, retried.
-type Backend<S> = RetryingStorage<LatencyStorage<S>, Simulator>;
+/// simulator's injected latency.
+type Backend<S> = LatencyStorage<S>;
 
-fn backend<S>(storage: S, env: &Rc<Simulator>, retry: RetryConfig) -> Backend<S> {
-    RetryingStorage::new(
-        LatencyStorage::new(storage, env.clone()),
-        env.clone(),
-        retry,
-    )
+fn backend<S>(storage: S, env: &Rc<Simulator>) -> Backend<S> {
+    LatencyStorage::new(storage, env.clone())
 }

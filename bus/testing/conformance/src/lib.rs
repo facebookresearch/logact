@@ -62,9 +62,6 @@ pub struct TestConfig {
     /// into the bottom-most APIs a fixture builds. It configures the simulator,
     /// not the fixture (see [`try_new_fixture`]).
     pub latency: Option<LatencyConfig>,
-    /// `retry`: wrap the bottom-most APIs a fixture builds in their retrying
-    /// wrappers, per [`TestConfig::retry_config`].
-    pub retry: bool,
     /// `sticky = <float>`: the probability that a routed request goes to its bus's
     /// home service, rather than a random one. Routing fixtures read it through
     /// [`TestConfig::stickiness`].
@@ -79,28 +76,13 @@ impl TestConfig {
     pub fn stickiness(&self) -> f64 {
         self.sticky.unwrap_or(0.99)
     }
-
-    /// The retry policy fixtures apply: with `retry`, up to 10 retries with
-    /// backoff; otherwise a single attempt. Not set by scenario.
-    pub fn retry_config(&self) -> RetryConfig {
-        let max_retries = if self.retry { 10 } else { 0 };
-        RetryConfig::try_new(
-            max_retries,
-            Duration::from_millis(10),
-            Duration::from_secs(1),
-        )
-        .expect("the retry policy should be valid")
-    }
 }
 
-/// The retry policy `retry` gives fixtures, for scenarios that build their own
-/// retrying wrappers.
+/// The retry policy of the retrying wrappers scenarios build around their
+/// clients: up to 10 retries with backoff.
 pub fn retry_config() -> RetryConfig {
-    TestConfig {
-        retry: true,
-        ..TestConfig::default()
-    }
-    .retry_config()
+    RetryConfig::try_new(10, Duration::from_millis(10), Duration::from_secs(1))
+        .expect("the retry policy should be valid")
 }
 
 /// Builds `F` for a scenario's `config`: `latency` and `max_iterations` configure

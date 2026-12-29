@@ -29,6 +29,8 @@ use agentbus_tests::decisions::first_decisions;
 use anyhow::Context as _;
 use anyhow::Result;
 use anyhow::bail;
+use counter_suite::commit_service::READ_PAGE_ENTRIES;
+use counter_suite::commit_service::RetriedReads;
 use counter_suite::commit_service::commit_response;
 use counter_suite::counter::CounterCommand;
 use counter_suite::counter::CounterCommandExt as _;
@@ -149,7 +151,7 @@ where
             0,
             None,
             &*self.environment,
-            Some(1000),
+            Some(READ_PAGE_ENTRIES),
         )
         .await;
         let candidate = candidate_from_bus(
@@ -163,7 +165,11 @@ where
 
 pub fn gated_counter_implementation<F>(
     fixture: &F,
-) -> CommitServiceGatedCounterImplementation<F::Impl, F::Controller, <F::Impl as CommitSvc>::Bus>
+) -> CommitServiceGatedCounterImplementation<
+    RetriedReads<F::Impl>,
+    F::Controller,
+    <RetriedReads<F::Impl> as CommitSvc>::Bus,
+>
 where
     F: DeciderPolicyFixture<Env = Simulator>,
     F::Impl: Clone + 'static,
@@ -175,8 +181,8 @@ where
         "gated-counter-{}",
         environment.with_rng(|rng| rng.random::<u64>())
     );
-    let service = fixture.create_impl();
-    let verification_service = fixture.create_impl();
+    let service = RetriedReads::new(fixture.create_impl(), environment.clone());
+    let verification_service = RetriedReads::new(fixture.create_impl(), environment.clone());
     let verification_bus = verification_service.agent_bus().clone();
     let policy = fixture.policy_controller();
     CommitServiceGatedCounterImplementation::new(
@@ -247,7 +253,7 @@ where
                 0,
                 None,
                 &*self.environment,
-                Some(1000),
+                Some(READ_PAGE_ENTRIES),
             )
             .await;
             match replay_gated_counter(&entries, through_position, &self.outcomes) {

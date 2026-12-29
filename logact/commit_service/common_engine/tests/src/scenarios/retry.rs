@@ -12,17 +12,20 @@ mod defs {
 
     use anyhow::Result;
     use bytes::Bytes;
+    use conformance::retry_config;
+    use logact_commit_service_common_engine::RetryingStorage;
     use logact_commit_service_common_engine::Storage;
 
     use crate::fixtures::StorageTestFixture;
 
-    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05, retry)]
+    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05)]
     pub async fn run_test_storage_under_loss_succeeds<F: StorageTestFixture>(
         fixture: &F,
     ) -> Result<()> {
         const KEYS: usize = 4;
         const WRITES: i64 = 8;
-        let storage = fixture.create_impl();
+        let storage =
+            RetryingStorage::new(fixture.create_impl(), fixture.get_env(), retry_config());
         for key in 0..KEYS {
             let key = format!("retry-{key}");
             let mut expected = None;

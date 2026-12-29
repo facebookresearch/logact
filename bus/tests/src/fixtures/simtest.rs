@@ -31,7 +31,6 @@ use crate::conditional_write_space::fixtures::simtest::InMemoryConditionalWriteS
 use crate::impls::chained_agentbus::ChainedAgentBus;
 use crate::impls::chained_agentbus::ChainedMode;
 use crate::impls::latency_wrapper::LatencyWrapper;
-use crate::impls::retrying_agentbus::RetryingAgentBus;
 use crate::simulator::Simulator;
 use crate::write_cache::fixtures::MemoryCacheFixture;
 use crate::write_once_space::fixtures::FencedWriteOnceSpaceFixture;
@@ -107,15 +106,11 @@ impl<const CACHE_CAPACITY: usize> SimulatorFixture
 }
 
 /// The bottom-most AgentBus a simulator fixture builds: `bus` behind the
-/// simulator's injected latency and, with `retry`, retried reads.
-type Backend<B> = RetryingAgentBus<LatencyWrapper<B>, Simulator>;
+/// simulator's injected latency.
+type Backend<B> = LatencyWrapper<B>;
 
-fn backend<B>(bus: B, env: &Rc<Simulator>, config: &TestConfig) -> Backend<B> {
-    RetryingAgentBus::new(
-        LatencyWrapper::new(bus, env.clone()),
-        env.clone(),
-        config.retry_config(),
-    )
+fn backend<B>(bus: B, env: &Rc<Simulator>) -> Backend<B> {
+    LatencyWrapper::new(bus, env.clone())
 }
 
 /// Fixture for testing InMemoryAgentBus
@@ -155,7 +150,7 @@ impl SimulatorFixture for SimpleMemoryFixture {
     fn try_new_with_config(simulator: Simulator, config: &TestConfig) -> Result<Self> {
         let env = Rc::new(simulator);
         Ok(Self {
-            agentbus: backend(in_memory_agentbus(env.clone(), config.ttl), &env, config),
+            agentbus: backend(in_memory_agentbus(env.clone(), config.ttl), &env),
             env,
         })
     }
@@ -248,11 +243,7 @@ impl<const MODE: u8> SimulatorFixture for ChainedAgentBusGenericFixture<MODE> {
         };
         let env = Rc::new(simulator);
         Ok(Self {
-            agentbus: backend(
-                ChainedAgentBus::new(env.clone(), mode, config.ttl),
-                &env,
-                config,
-            ),
+            agentbus: backend(ChainedAgentBus::new(env.clone(), mode, config.ttl), &env),
             env,
         })
     }
@@ -275,7 +266,7 @@ pub type BusChained = ChainedAgentBusFixture;
 /// with an in-memory conditional-write space: a `channeled_svc`
 /// `ChanneledAgentBus` over `WriteOnceAgentBusV2` with `WindowedSequencer` over a [`SpaceProductionShape`]. Each `create_impl` is a
 /// separate server's stack; only the space is shared. Latency is injected at the
-/// space, and `retry` retries above the adapter. The observability wrappers
+/// space. The observability wrappers
 /// production adds are left out.
 pub type BusProductionShape =
     ChanneledSvcFixture<WriteOnceAgentBusV2GenericFixture<SpaceProductionShape, WindowedSequencer>>;

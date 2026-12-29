@@ -39,7 +39,7 @@ mod defs {
         Ok(())
     }
 
-    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05, retry)]
+    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05)]
     pub async fn run_gated_counter_linearizability_with_failures<F>(fixture: &F) -> Result<()>
     where
         F: ConformanceFixture<Env = Simulator>,

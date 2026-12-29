@@ -11,7 +11,6 @@ use agentbus_simulator::Simulator;
 use anyhow::Result;
 use conformance::TestConfig;
 use logact_commit_service_common_engine::InMemoryStorage;
-use logact_commit_service_common_engine::RetryConfig;
 use logact_commit_service_common_engine::ScopedStorage;
 
 use crate::fixtures::Backend;
@@ -24,7 +23,6 @@ use crate::fixtures::backend;
 /// an `InMemoryStorage`, so the prefix adapter is exercised as a full `Storage`.
 pub struct ScopedStorageFixture {
     env: Rc<Simulator>,
-    retry: RetryConfig,
 }
 
 impl ConformanceFixture for ScopedStorageFixture {
@@ -36,20 +34,14 @@ impl ConformanceFixture for ScopedStorageFixture {
     }
 
     fn create_impl(&self) -> Self::Impl {
-        ScopedStorage::new(
-            "scope/",
-            backend(InMemoryStorage::new(), &self.env, self.retry),
-        )
+        ScopedStorage::new("scope/", backend(InMemoryStorage::new(), &self.env))
     }
 }
 
 impl EnvStorageFixture for ScopedStorageFixture {
     /// `InMemoryStorage` has no TTL, so `ttl` is ignored.
-    fn try_new_on_env(env: Rc<Simulator>, config: &TestConfig) -> Result<Self> {
-        Ok(Self {
-            env,
-            retry: config.retry_config(),
-        })
+    fn try_new_on_env(env: Rc<Simulator>, _config: &TestConfig) -> Result<Self> {
+        Ok(Self { env })
     }
 }
 

@@ -81,7 +81,7 @@ mod defs {
             .collect()
     }
 
-    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05, retry)]
+    #[scenario(sim_only, latency_ms = 65000, zipf = 1.2, loss = 0.05)]
     pub async fn run_test_commits_under_loss_are_decided_at_most_once<F>(fixture: &F) -> Result<()>
     where
         F: CommitServiceTestFixture<Env = Simulator>,

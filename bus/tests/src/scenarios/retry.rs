@@ -17,7 +17,6 @@ mod defs {
     use agent_bus_proto_rust::agent_bus::*;
     use agentbus_api::AgentBus;
     use agentbus_api::AgentBusError;
-    use agentbus_api::RetryConfig;
     use agentbus_api::environment::Environment;
     use agentbus_simulator::Simulator;
     use anyhow::Result;
@@ -27,20 +26,11 @@ mod defs {
     use crate::common::helpers::append_string_intention;
     use crate::common::helpers::read_linearizable_snapshot;
     use crate::fixtures::AgentBusTestFixture;
-    use crate::impls::retrying_agentbus::RetryingAgentBus;
+    use crate::impls::retrying_agentbus::with_read_retries;
 
     /// Longer than a request still in flight when injection stops can take to
     /// land: these scenarios' hops take at most 65s.
     const DRAIN: Duration = Duration::from_secs(120);
-
-    /// `bus`, retrying each read up to 30 times. Each read makes several storage
-    /// calls, and an attempt fails if any of them times out, so it takes more
-    /// attempts than one storage call does.
-    fn with_read_retries<B, E>(bus: B, env: Rc<E>) -> RetryingAgentBus<B, E> {
-        let retry = RetryConfig::try_new(30, Duration::from_millis(10), Duration::from_secs(1))
-            .expect("the retry policy should be valid");
-        RetryingAgentBus::new(bus, env, retry)
-    }
 
     fn texts(entries: &[BusEntry]) -> Vec<String> {
         entries

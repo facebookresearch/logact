@@ -11,7 +11,6 @@ use agentbus_simulator::Simulator;
 use anyhow::Result;
 use conformance::TestConfig;
 use logact_commit_service_common_engine::InMemoryStorage;
-use logact_commit_service_common_engine::RetryConfig;
 
 use crate::fixtures::Backend;
 use crate::fixtures::ConformanceFixture;
@@ -21,7 +20,6 @@ use crate::fixtures::backend;
 
 pub struct InMemoryStorageFixture {
     env: Rc<Simulator>,
-    retry: RetryConfig,
 }
 
 impl ConformanceFixture for InMemoryStorageFixture {
@@ -33,17 +31,14 @@ impl ConformanceFixture for InMemoryStorageFixture {
     }
 
     fn create_impl(&self) -> Self::Impl {
-        backend(InMemoryStorage::new(), &self.env, self.retry)
+        backend(InMemoryStorage::new(), &self.env)
     }
 }
 
 impl EnvStorageFixture for InMemoryStorageFixture {
     /// `InMemoryStorage` has no TTL, so `ttl` is ignored.
-    fn try_new_on_env(env: Rc<Simulator>, config: &TestConfig) -> Result<Self> {
-        Ok(Self {
-            env,
-            retry: config.retry_config(),
-        })
+    fn try_new_on_env(env: Rc<Simulator>, _config: &TestConfig) -> Result<Self> {
+        Ok(Self { env })
     }
 }
 

@@ -18,7 +18,6 @@ use agentbus_write_cache::InMemoryWriteCache;
 use agentbus_writeonce::CachingWriteOnceSpace;
 use agentbus_writeonce::ChanneledWriteOnceSpace;
 use agentbus_writeonce::InMemoryWriteOnceSpace;
-use agentbus_writeonce::RetryingWriteOnceSpace;
 use anyhow::Result;
 use conformance::ConformanceFixture;
 use conformance::TestConfig;
@@ -32,15 +31,11 @@ use crate::write_once_space::fixtures::WriteOnceAdapterFixture;
 
 /// Fixture for testing InMemoryWriteOnceSpace directly.
 /// The bottom-most write-once space a simulator fixture builds: `space` behind
-/// the scenario's injected latency and, with `retry`, retries.
-type Backend<S> = RetryingWriteOnceSpace<LatencyWrapper<S>, Simulator>;
+/// the scenario's injected latency.
+type Backend<S> = LatencyWrapper<S>;
 
-fn backend<S>(space: S, env: &Rc<Simulator>, config: &TestConfig) -> Backend<S> {
-    RetryingWriteOnceSpace::new(
-        LatencyWrapper::new(space, env.clone()),
-        env.clone(),
-        config.retry_config(),
-    )
+fn backend<S>(space: S, env: &Rc<Simulator>) -> Backend<S> {
+    LatencyWrapper::new(space, env.clone())
 }
 
 pub struct InMemoryWriteOnceSpaceFixture {
@@ -83,7 +78,7 @@ impl SimulatorFixture for InMemoryWriteOnceSpaceFixture {
     fn try_new_with_config(simulator: Simulator, config: &TestConfig) -> Result<Self> {
         let env = Rc::new(simulator);
         Ok(Self {
-            space: backend(in_memory_space(&env, config), &env, config),
+            space: backend(in_memory_space(&env, config), &env),
             env,
         })
     }
@@ -166,10 +161,7 @@ type SimulatedStorage = <InMemoryConditionalWriteSpaceFixture as ConformanceFixt
 impl ConformanceFixture for SpaceProductionShape {
     type Env = Simulator;
     type Impl = CachingWriteOnceSpace<
-        RetryingWriteOnceSpace<
-            FencedWriteOnceSpace<SimulatedStorage, InMemoryWriteCache<SimulatedStorage>, Simulator>,
-            Simulator,
-        >,
+        FencedWriteOnceSpace<SimulatedStorage, InMemoryWriteCache<SimulatedStorage>, Simulator>,
     >;
 
     fn get_env(&self) -> Rc<Self::Env> {
@@ -178,11 +170,7 @@ impl ConformanceFixture for SpaceProductionShape {
 
     fn create_impl(&self) -> Self::Impl {
         let env = self.inner.get_env();
-        let space = RetryingWriteOnceSpace::new(
-            FencedWriteOnceSpace::without_write_cache(self.inner.inner.create_impl(), env.clone()),
-            env,
-            self.inner.retry,
-        );
+        let space = FencedWriteOnceSpace::without_write_cache(self.inner.inner.create_impl(), env);
         let space = CachingWriteOnceSpace::new(space, 1024, 1024 * 1024);
         match self.ttl {
             Some(ttl) => space.with_write_ttl(self.inner.get_env(), ttl),
@@ -236,7 +224,7 @@ impl SimulatorFixture for ChanneledWriteOnceSpaceFixture {
             ChanneledWriteOnceSpace::new(in_memory_space(&env, config));
         let _space_handle = env.spawn(space_backend.run());
         Ok(Self {
-            space: backend(channeled_space, &env, config),
+            space: backend(channeled_space, &env),
             env,
         })
     }
