@@ -22,7 +22,7 @@ anyhow = "1.0.105"
 async-trait = "0.1.95"
 bytes = { version = "1.12.2", features = ["serde"] }
 futures = { version = "0.3.34", features = ["async-await", "compat"] }
-lru = { version = "0.19.2", default-features = false }
+lru = { version = "0.19.3", default-features = false }
 prost = { version = "0.14.6", default-features = false }
 prost-types = { version = "0.14.4", features = ["std"], default-features = false }
 rand = "0.10.3"

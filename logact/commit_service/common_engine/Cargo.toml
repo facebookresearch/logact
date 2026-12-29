@@ -28,7 +28,7 @@ llm-voter-proto-rust = { path = "../../../bus/voters/llm/proto" }
 logact_commit_service_api = { version = "0.1.0", path = "../api" }
 logact_commit_service_policy_proto-rust = { path = "../proto" }
 logact_commit_service_static_config = { version = "0.1.0", path = "../impls/static_config" }
-lru = { version = "0.19.2", default-features = false }
+lru = { version = "0.19.3", default-features = false }
 prost = { version = "0.14.6", default-features = false }
 rule-based-voter-proto-rust = { path = "../../../bus/voters/rule-based/proto" }
 strum = { version = "0.28.0", features = ["derive"] }
