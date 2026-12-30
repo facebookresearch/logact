@@ -108,7 +108,7 @@ impl<C: Clone + 'static> ChainedCaches<C> {
                 )
             })
             .collect();
-        ChainedWriteCache::try_new(replicas).expect("three replicas")
+        ChainedWriteCache::try_new(replicas, self.env.clone()).expect("three replicas")
     }
 
     fn config(&self) -> CacheConfig {

@@ -5,6 +5,9 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::rc::Rc;
+
+use agentbus_api::Environment;
 use agentbus_api::FencedSpaceId;
 use agentbus_api::WriteCache;
 use agentbus_api::WriteCacheError;
@@ -12,15 +15,20 @@ use agentbus_api::WriteCacheId;
 use agentbus_api::WriteCacheResult;
 use bytes::Bytes;
 use futures::future::join_all;
+use rand::RngExt as _;
 
 /// Chain replication over fixed, distinct cache replicas, ordered from head
 /// to tail. A write goes to each replica in order and is acknowledged once the
-/// tail accepts it. Flushes and seals go to the tail alone.
+/// tail accepts it. A flush, sealing or not, goes to one random replica.
 ///
-/// Every acknowledged entry is in the tail, so a `flush` of the tail persists
-/// it. A sealing `flush` stops the tail from accepting entries, so no write
-/// can be acknowledged afterwards. Entries that reach earlier replicas but not
-/// the tail are never acknowledged and never persisted.
+/// Every acknowledged entry reached every replica, so a `flush` of any replica
+/// persists it. A sealing `flush` stops that replica from accepting entries, so
+/// no write can be acknowledged afterwards. Seals are weak: replicas before the
+/// sealed one may accept an entry that fails as [`WriteCacheError::Sealed`],
+/// and a later flush may persist it.
+///
+/// The other replicas keep the entries a flush persisted, so a later flush can
+/// fail with [`WriteCacheError::AlreadyFenced`] once the fence is replaced.
 ///
 /// A tenure's id lists its replicas' tenure ids in chain order, in brackets
 /// (`[a,b,c]`), so `create` needs every replica, and a chain's id can itself be
@@ -29,12 +37,20 @@ use futures::future::join_all;
 #[derive(Clone)]
 pub struct ChainedWriteCache<C> {
     replicas: Vec<C>,
+    random_replica: Rc<dyn Fn() -> usize>,
 }
 
 impl<C> ChainedWriteCache<C> {
-    pub fn try_new(replicas: Vec<C>) -> anyhow::Result<Self> {
+    pub fn try_new<E: Environment + 'static>(
+        replicas: Vec<C>,
+        environment: Rc<E>,
+    ) -> anyhow::Result<Self> {
         anyhow::ensure!(!replicas.is_empty(), "a cache chain needs replicas");
-        Ok(Self { replicas })
+        let len = replicas.len();
+        Ok(Self {
+            replicas,
+            random_replica: Rc::new(move || environment.with_rng(|rng| rng.random_range(0..len))),
+        })
     }
 
     /// The replicas' tenure ids that `id` lists, or
@@ -47,13 +63,6 @@ impl<C> ChainedWriteCache<C> {
                 .collect()),
             _ => Err(WriteCacheError::NotFound),
         }
-    }
-
-    fn tail(&self, id: &WriteCacheId) -> WriteCacheResult<(&C, WriteCacheId)> {
-        let mut ids = self.replica_ids(id)?;
-        let tail_id = ids.pop().expect("a chain has replicas");
-        let tail = self.replicas.last().expect("a chain has replicas");
-        Ok((tail, tail_id))
     }
 }
 
@@ -99,8 +108,9 @@ impl<C: WriteCache> WriteCache for ChainedWriteCache<C> {
     }
 
     async fn flush(&self, id: &WriteCacheId, seal: bool) -> WriteCacheResult<()> {
-        let (tail, tail_id) = self.tail(id)?;
-        tail.flush(&tail_id, seal).await
+        let ids = self.replica_ids(id)?;
+        let replica = (self.random_replica)();
+        self.replicas[replica].flush(&ids[replica], seal).await
     }
 
     /// Deletes the tenure from every replica.

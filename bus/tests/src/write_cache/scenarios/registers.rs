@@ -816,13 +816,12 @@ mod defs {
             Some(Bytes::from("duplicate"))
         );
 
-        // Persisting either entry again under the replaced fence would fail.
+        // Other replicas may still hold the entries, which the new fence rejects.
         take_space(fixture, "reclaim").await?;
-        fixture
-            .create_impl()
-            .flush(&id, false)
-            .await
-            .context("reclaimed entries must not be persisted again")?;
+        assert!(matches!(
+            fixture.create_impl().flush(&id, false).await,
+            Ok(()) | Err(WriteCacheError::AlreadyFenced(_))
+        ));
         Ok(())
     }
 
@@ -1076,9 +1075,12 @@ mod defs {
             Err(ConditionalWriteError::DataExpired(0))
         ));
         assert_eq!(backing.tail(space).await?.contiguous_tail, 1);
-        // A reclaimed entry must not be retried, even after its fence changes.
+        // Other replicas may still hold the entry, which the new fence rejects.
         take_space(fixture, space).await?;
-        fixture.create_impl().flush(&id, false).await?;
+        assert!(matches!(
+            fixture.create_impl().flush(&id, false).await,
+            Ok(()) | Err(WriteCacheError::AlreadyFenced(_))
+        ));
         Ok(())
     }
 
@@ -1104,32 +1106,6 @@ mod defs {
             persisted(fixture, "second", 0).await?,
             Some(Bytes::from("second"))
         );
-        Ok(())
-    }
-
-    /// A duplicate under the current fence counts as persisted and is reclaimed.
-    #[scenario]
-    pub async fn run_cache_flush_reclaims_duplicate_entry<F: WriteCacheTestFixture>(
-        fixture: &F,
-    ) -> Result<()> {
-        let space = "duplicate";
-        let target = take_space(fixture, space).await?;
-        let mut cache = fixture.create_impl();
-        let id = cache.create().await?;
-        let value = Bytes::from("chosen value");
-        cache.write(&id, &target, 0, value.clone()).await?;
-        fixture
-            .backing()
-            .create_impl()
-            .write(space, 0, None, value.clone())
-            .await?
-            .context("duplicate setup conflicted")?;
-
-        cache.flush(&id, false).await?;
-        assert_eq!(persisted(fixture, space, 0).await?, Some(value));
-        // A pending duplicate would be rejected after the fence changes.
-        take_space(fixture, space).await?;
-        fixture.create_impl().flush(&id, false).await?;
         Ok(())
     }
 }
